@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Биометрическое подтверждение</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #1a222c;
+      --text: #f1f5f9;
+      --hint: #94a3b8;
+      --accent: #3b82f6;
+      --accent-text: #ffffff;
+      --ok: #22c55e;
+      --ok-bg: rgba(34, 197, 94, 0.14);
+      --err: #ef4444;
+      --err-bg: rgba(239, 68, 68, 0.14);
+      --idle-bg: rgba(59, 130, 246, 0.12);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 380px;
+      background: var(--card);
+      border-radius: 24px;
+      padding: 32px 24px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .finger-wrap {
+      width: 104px;
+      height: 104px;
+      margin: 0 auto 22px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--idle-bg);
+      transition: background 0.25s ease, transform 0.2s ease;
+    }
+
+    [data-state="scanning"] .finger-wrap {
+      animation: pulse 1.3s infinite ease-in-out;
+    }
+
+    [data-state="confirmed"] .finger-wrap {
+      background: var(--ok-bg);
+    }
+
+    [data-state="denied"] .finger-wrap {
+      background: var(--err-bg);
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.35); }
+      50% { transform: scale(1.04); box-shadow: 0 0 0 16px rgba(59, 130, 246, 0); }
+    }
+
+    .finger-icon {
+      width: 56px;
+      height: 56px;
+      stroke: var(--accent);
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transition: stroke 0.25s ease;
+    }
+
+    [data-state="confirmed"] .finger-icon {
+      stroke: var(--ok);
+    }
+
+    [data-state="denied"] .finger-icon {
+      stroke: var(--err);
+    }
+
+    .status-badge {
+      display: inline-block;
+      padding: 8px 18px;
+      border-radius: 999px;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      margin-bottom: 12px;
+      background: var(--idle-bg);
+      color: var(--accent);
+    }
+
+    [data-state="confirmed"] .status-badge {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
+
+    [data-state="denied"] .status-badge {
+      background: var(--err-bg);
+      color: var(--err);
+    }
+
+    h1 {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .subtitle {
+      font-size: 14px;
+      line-height: 1.45;
+      color: var(--hint);
+      margin-bottom: 26px;
+      min-height: 40px;
+    }
+
+    .btn {
+      width: 100%;
+      border: none;
+      border-radius: 14px;
+      padding: 15px 18px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--accent);
+      color: var(--accent-text);
+      transition: opacity 0.15s ease, transform 0.1s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      margin-top: 10px;
+      background: transparent;
+      color: var(--hint);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 14px;
+      padding: 11px 14px;
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    .meta {
+      margin-top: 18px;
+      font-size: 12px;
+      color: var(--hint);
+      opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <main id="cardRoot" class="card" data-state="idle">
+    <div class="finger-wrap">
+      <svg class="finger-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" />
+        <path d="M14 13.12c0 2.38 0 6.38-1 8.88" />
+        <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02" />
+        <path d="M2 12a10 10 0 0 1 18-6" />
+        <path d="M2 16h.01" />
+        <path d="M21.8 16c.2-2 .131-5.354 0-6" />
+        <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2" />
+        <path d="M8.65 22c.21-.66.45-1.32.57-2" />
+        <path d="M9 6.8a6 6 0 0 1 9 5.2v2" />
+      </svg>
+    </div>
+
+    <div id="statusBadge" class="status-badge">ОЖИДАНИЕ</div>
+    <h1 id="titleText">Проверка отпечатка пальца</h1>
+    <p id="subtitleText" class="subtitle">
+      Нажмите кнопку ниже и приложите палец к сканеру устройства.
+    </p>
+
+    <button id="verifyBtn" class="btn">Подтвердить по пальцу</button>
+    <button id="settingsBtn" class="btn btn-secondary hidden">
+      Открыть настройки биометрии
+    </button>
+
+    <div id="metaInfo" class="meta"></div>
+  </main>
+
+  <script>
+    const tg = window.Telegram ? window.Telegram.WebApp : null;
+
+    const cardRoot = document.getElementById("cardRoot");
+    const statusBadge = document.getElementById("statusBadge");
+    const titleText = document.getElementById("titleText");
+    const subtitleText = document.getElementById("subtitleText");
+    const verifyBtn = document.getElementById("verifyBtn");
+    const settingsBtn = document.getElementById("settingsBtn");
+    const metaInfo = document.getElementById("metaInfo");
+
+    let bm = null;
+    let isBusy = false;
+
+    function applyTelegramTheme() {
+      if (!tg || !tg.themeParams) return;
+      const root = document.documentElement.style;
+      const p = tg.themeParams;
+      if (p.bg_color) root.setProperty("--bg", p.bg_color);
+      if (p.secondary_bg_color) root.setProperty("--card", p.secondary_bg_color);
+      if (p.text_color) root.setProperty("--text", p.text_color);
+      if (p.hint_color) root.setProperty("--hint", p.hint_color);
+      if (p.button_color) root.setProperty("--accent", p.button_color);
+      if (p.button_text_color) root.setProperty("--accent-text", p.button_text_color);
+    }
+
+    function setVisualState(state, badge, title, subtitle) {
+      cardRoot.dataset.state = state || "idle";
+      statusBadge.textContent = badge;
+      titleText.textContent = title;
+      subtitleText.textContent = subtitle;
+    }
+
+    async function reportToBackend(verified, detail) {
+      try {
+        await fetch("/api/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            initData: tg ? tg.initData : "",
+            verified: verified,
+            biometricType: bm ? bm.biometricType : "unknown",
+            detail: detail || ""
+          })
+        });
+      } catch (e) {
+        // Ignore network errors so UI stays responsive
+      }
+    }
+
+    function finishResult(verified, detail) {
+      isBusy = false;
+      verifyBtn.disabled = false;
+      verifyBtn.textContent = "Проверить ещё раз";
+
+      if (verified) {
+        setVisualState(
+          "confirmed",
+          "ПОДТВЕРЖДЁН",
+          "Биометрия подтверждена",
+          detail || "Личность успешно подтверждена по отпечатку пальца."
+        );
+        if (tg && tg.HapticFeedback) {
+          tg.HapticFeedback.notificationOccurred("success");
+        }
+      } else {
+        setVisualState(
+          "denied",
+          "НЕ ПОДТВЕРЖДЁН",
+          "Подтверждение не пройдено",
+          detail || "Проверка отпечатка отменена или не выполнена."
+        );
+        if (tg && tg.HapticFeedback) {
+          tg.HapticFeedback.notificationOccurred("error");
+        }
+      }
+
+      reportToBackend(verified, detail);
+    }
+
+    function runBiometricCheck() {
+      if (isBusy) return;
+      settingsBtn.classList.add("hidden");
+
+      if (!tg || !tg.initData) {
+        finishResult(false, "Откройте это приложение внутри Telegram на смартфоне.");
+        return;
+      }
+
+      bm = tg.BiometricManager;
+      if (!bm) {
+        finishResult(false, "Ваша версия Telegram не поддерживает BiometricManager (нужна 7.2+).");
+        return;
+      }
+
+      isBusy = true;
+      verifyBtn.disabled = true;
+      setVisualState(
+        "scanning",
+        "СКАНИРОВАНИЕ",
+        "Приложите палец",
+        "Ожидаем подтверждение от биометрического сенсора..."
+      );
+
+      const proceed = () => {
+        metaInfo.textContent = bm.isBiometricAvailable
+          ? `Тип сенсора: ${bm.biometricType || "unknown"}`
+          : "Биометрия недоступна на устройстве";
+
+        if (!bm.isBiometricAvailable) {
+          finishResult(false, "На этом устройстве биометрия недоступна или не настроена.");
+          return;
+        }
+
+        const authenticateNow = () => {
+          bm.authenticate(
+            { reason: "Подтвердите личность отпечатком пальца" },
+            (isAuthenticated) => {
+              if (isAuthenticated) {
+                finishResult(true, "Отпечаток подтверждён.");
+              } else {
+                finishResult(false, "Отпечаток не распознан или проверка отменена.");
+              }
+            }
+          );
+        };
+
+        if (!bm.isAccessGranted) {
+          bm.requestAccess(
+            { reason: "Доступ к отпечатку пальца для подтверждения личности" },
+            (granted) => {
+              if (!granted) {
+                settingsBtn.classList.remove("hidden");
+                finishResult(false, "Доступ к биометрии запрещён в настройках Telegram.");
+                return;
+              }
+              authenticateNow();
+            }
+          );
+        } else {
+          authenticateNow();
+        }
+      };
+
+      if (!bm.isInited) {
+        bm.init(proceed);
+      } else {
+        proceed();
+      }
+    }
+
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      applyTelegramTheme();
+      bm = tg.BiometricManager || null;
+      if (bm && !bm.isInited) {
+        bm.init(() => {
+          if (bm.isBiometricAvailable) {
+            metaInfo.textContent = `Датчик готов (${bm.biometricType || "biometric"})`;
+          } else {
+            metaInfo.textContent = "Биометрия не обнаружена на этом устройстве";
+          }
+        });
+      }
+    } else {
+      metaInfo.textContent = "Запущено вне Telegram";
+    }
+
+    verifyBtn.addEventListener("click", runBiometricCheck);
+    settingsBtn.addEventListener("click", () => {
+      if (bm && typeof bm.openSettings === "function") {
+        bm.openSettings();
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+
+class QuarantinedProduct(BaseModel):
+    """Sanitized product facts exposed to Planner LLM (raw untrusted descriptions removed)."""
+
+    item_id: str
+    name_ka: str = ""
+    name_en: str = ""
+    price_gel: float
+    price_tetri: int
+    merchant_id: str
+    venue_slug: str
+    venue_name: str = ""
+    category: str = "grocery"
+    unit_size: str | None = None
+    in_stock: bool = True
+    safe: bool = True
+    injection_detected: bool = False
+    injection_reason: str | None = None
+    quarantine_method: str = "deterministic"
+    fact_summary: str = ""
+
+
+class QuarantineBatchResult(BaseModel):
+    items: list[QuarantinedProduct] = Field(default_factory=list)
+    safe_items: list[QuarantinedProduct] = Field(default_factory=list)
+    flagged_count: int = 0
+    used_llm: bool = False
+    model: str = "deterministic-quarantine"
+
+
+class AgentChatRequest(BaseModel):
+    session_id: str = "default_senior"
+    message: str = Field(..., min_length=1, max_length=2000)
+    language: Literal["auto", "ka", "ru", "en"] = "auto"
+    mandate_id: str | None = None
+    delivery_address: str = "Tbilisi, Rustaveli Ave 12"
+    confirm_intent: bool = False
+    checkout_mode: Literal["recurring", "hosted_url"] = "recurring"
+    simulate_bank_error: Literal[
+        "none", "insufficient_funds", "bank_timeout", "card_expired"
+    ] = "none"
+
+
+class BasketLineSummary(BaseModel):
+    item_id: str
+    name_ka: str
+    name_en: str
+    quantity: int
+    unit_price_gel: float
+    line_total_gel: float
+    category: str = "grocery"
+    merchant_id: str
+    venue_slug: str
+
+
+class BasketSummary(BaseModel):
+    cart_id: str
+    cart_hash: str
+    merchant_id: str
+    venue_slug: str
+    venue_name: str
+    subtotal_gel: float
+    delivery_fee_gel: float
+    total_gel: float
+    delivery_address: str
+    lines: list[BasketLineSummary] = Field(default_factory=list)
+
+
+class AgentChatResponse(BaseModel):
+    session_id: str
+    language: str = "ka"
+    reply_ka: str
+    reply_en: str
+    mandate_id: str | None = None
+    basket: BasketSummary | None = None
+    awaiting_confirmation: bool = False
+    policy_decision: str | None = None
+    reason: str | None = None
+    hitl_request_id: str | None = None
+    pay_id: str | None = None
+    order_id: str | None = None
+    payment_status: str | None = None
+    checkout_url: str | None = None
+    quarantine_flagged_count: int = 0
+    quarantine_events: list[dict[str, Any]] = Field(default_factory=list)
+    tool_trace: list[dict[str, Any]] = Field(default_factory=list)
+    used_llm: bool = False
+    model: str = "deterministic-planner"
+
+
+class VisionDefectRequest(BaseModel):
+    order_id: str
+    pay_id: str | None = None
+    mandate_id: str
+    item_id: str | None = None
+    item_price_gel: float | None = None
+    requested_refund_gel: float = Field(..., gt=0)
+    image_base64: str = Field(..., min_length=8)
+    image_mime: str = "image/png"
+    user_note: str = ""
+    execute_refund: bool = True
+
+
+class VisionDefectVerdict(BaseModel):
+    defect_detected: bool
+    defect_type: str = "none"
+    confidence: float = 0.0
+    uncertain: bool = False
+    recommended_refund_gel: float = 0.0
+    visible_text_injection_flag: bool = False
+    extracted_visible_text: str = ""
+    summary_ka: str = ""
+    summary_en: str = ""
+    used_llm: bool = False
+    model: str = "deterministic-vision"
+    photo_sha256: str = ""
+
+
+class VisionRefundResponse(BaseModel):
+    vision_verdict: VisionDefectVerdict
+    policy_decision: str
+    reason: str
+    blocked_rules: list[str] = Field(default_factory=list)
+    refund_result: dict[str, Any] | None = None
+    dispute_dossier: dict[str, Any] | None = None
+    audit_hash: str | None = None
+
+
+class TranscribeResponse(BaseModel):
+    text: str
+    language: str = "ka"
+    model: str
+    used_stt: bool = True
