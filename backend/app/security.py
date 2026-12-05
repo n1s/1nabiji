@@ -11,6 +11,7 @@ Two things every public demo needs and neither belongs in business logic:
 
 Both are opt-in via env so local development stays frictionless:
 
+    ACCESS_GUARD=off                      hard off-switch (tests, local runs)
     BASIC_AUTH_USER / FRONT_PASS          unset => auth disabled
                                           (FRONT_PASS wins; BASIC_AUTH_PASS is a
                                           backwards-compatible fallback)
@@ -162,7 +163,15 @@ def install(
     per_minute: int | None = None,
     burst: int | None = None,
 ) -> None:
-    """Wire the guard from env (or explicit args, for tests)."""
+    """Wire the guard from env (or explicit args, for tests).
+
+    Explicit `user`/`password` args always win, so the guard's own tests work
+    even when ACCESS_GUARD=off is set globally (the test suite sets it: an
+    operator .env would otherwise 401 every TestClient call).
+    """
+    if user is None and password is None:
+        if os.getenv("ACCESS_GUARD", "").strip().lower() in ("off", "0", "false", "no"):
+            return
     app.add_middleware(
         AccessGuardMiddleware,
         user=os.getenv("BASIC_AUTH_USER", "") if user is None else user,

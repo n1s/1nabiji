@@ -123,6 +123,7 @@ def clean_env(monkeypatch):
 
 
 def _env_app(monkeypatch, env: dict[str, str]):
+    monkeypatch.setenv("ACCESS_GUARD", "on")  # override the suite-wide off-switch
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     app = FastAPI()

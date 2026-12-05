@@ -17,3 +17,26 @@ for path in (ROOT / "backend", ROOT / "contracts"):
     entry = str(path)
     if entry not in sys.path:
         sys.path.insert(0, entry)
+
+
+# --- test isolation ---------------------------------------------------------
+# The access guard reads credentials from the environment. An operator .env in
+# the repo would otherwise turn every TestClient call into a 401. Tests that
+# exercise auth pass explicit args (tests/unit/test_security.py).
+import os as _os
+
+# Cleared per-test (an autouse fixture) rather than once here: importing
+# app.main pulls in agent.config, whose load_dotenv() re-populates these from
+# the operator's .env after this module has run.
+_os.environ["ACCESS_GUARD"] = "off"
+
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _disable_access_guard(monkeypatch):
+    """Keep tests hermetic: no operator credentials, no rate-limit bleed."""
+    for _var in ("BASIC_AUTH_USER", "FRONT_PASS", "BASIC_AUTH_PASS"):
+        monkeypatch.delenv(_var, raising=False)
+    monkeypatch.setenv("ACCESS_GUARD", "off")
+    yield
