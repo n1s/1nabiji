@@ -135,6 +135,17 @@ async def handle_biometric_verify(
                 status_code=403, detail="Invalid Telegram initData signature"
             )
 
+    # Diagnostics: without this we cannot tell a device limitation from a
+    # signature rejection. Never logs initData (it is a credential).
+    logger.info(
+        "biometric verify: verified=%s type=%s hitl=%s initData=%s detail=%r",
+        payload.verified,
+        payload.biometricType,
+        payload.hitlId or "-",
+        "present" if payload.initData else "MISSING",
+        (payload.detail or "")[:200],
+    )
+
     status = "confirmed" if payload.verified else "denied"
     user_id = None
     if validated and isinstance(validated.get("user"), dict):

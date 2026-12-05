@@ -211,9 +211,18 @@
 
       bm = tg.BiometricManager;
       if (!bm) {
-        finishResult(false, "Your Telegram version does not support BiometricManager (7.2+ required).");
+        finishResult(
+          false,
+          "BiometricManager missing — update Telegram (Bot API 7.2+ required) and reopen this Mini App."
+        );
         return;
       }
+
+      // Report exactly what the device says, so a red badge is actionable.
+      metaInfo.textContent =
+        `platform ${tg.platform || "?"} · v${tg.version || "?"} · ` +
+        `inited ${!!bm.isInited} · available ${!!bm.isBiometricAvailable} · ` +
+        `access ${!!bm.isAccessGranted} · type ${bm.biometricType || "none"}`;
 
       isBusy = true;
       verifyBtn.disabled = true;
@@ -225,7 +234,11 @@
           : "Biometrics unavailable on this device";
 
         if (!bm.isBiometricAvailable) {
-          finishResult(false, "Biometrics is unavailable or not set up on this device.");
+          finishResult(
+            false,
+            "Telegram reports no biometrics on this device. Enable Face ID / fingerprint " +
+            "in Telegram Settings → Privacy → Biometric, then reopen this Mini App."
+          );
           return;
         }
 
