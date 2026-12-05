@@ -14,6 +14,19 @@
 
 ---
 
+## 1a. Branch & Worktree Policy
+
+Multiple worktrees exist on this machine and more than one agent may be active.
+**Read [`docs/branches.md`](docs/branches.md) before creating a branch or
+touching a shared path.** Summary:
+
+- `origin/dev` is the product; `master` is a frozen scaffold — never commit
+  feature work to `master`.
+- Active integration branch: `telegram-shopping` in `~/git/1nabiji-dev`.
+- Superseded branches (`voice`, `telegram` off `master`): reference only, port
+  files individually, never merge.
+- One branch per worktree; disjoint file ownership (table in that doc).
+
 ## 2. Current Architecture & Implementation Status
 
 ### Implemented & Verified (`27/27` pytest passing)

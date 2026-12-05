@@ -244,6 +244,7 @@
 <script>
 let sessionId = "senior_" + Math.random().toString(36).slice(2, 8);
 let lastReplyKa = "";
+let lastReplyEn = "";
 let lastBasket = null;
 let mediaRec = null;
 let audioChunks = [];
@@ -349,6 +350,7 @@ async function sendMessage(confirmIntent) {
   });
   const data = await r.json();
   lastReplyKa = data.reply_ka || data.reply_en || "";
+  lastReplyEn = data.reply_en || "";
   const metaParts = [
     `model: ${data.model}`,
     data.policy_decision ? `policy: ${data.policy_decision}` : null,
@@ -356,6 +358,36 @@ async function sendMessage(confirmIntent) {
   ].filter(Boolean).join(" • ");
   appendMsg("agent", lastReplyKa + (data.reply_en && data.reply_en !== lastReplyKa ? `\n(${data.reply_en})` : ""), metaParts);
   renderBasket(data);
+  speakReply(lastReplyKa, "ka");
+}
+
+/* TTS through the voice gateway: /api/voice/tts/stream (mp3 chunks) with a
+   browser SpeechSynthesis fallback when no provider is configured. */
+let currentAudio = null;
+async function speakReply(text, lang) {
+  if (!text) return;
+  try {
+    if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+    const r = await fetch("/api/voice/tts/stream", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ text, language: lang || "ka", provider: "auto" }),
+    });
+    if (!r.ok) { browserSpeak(text, lang); return; }
+    const blob = await r.blob();
+    if (!blob.size) { browserSpeak(text, lang); return; }
+    currentAudio = new Audio(URL.createObjectURL(blob));
+    await currentAudio.play();
+  } catch (e) {
+    browserSpeak(text, lang);
+  }
+}
+
+function browserSpeak(text, lang) {
+  if (!("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang === "ka" ? "ka-GE" : (lang === "ru" ? "ru-RU" : "en-US");
+  window.speechSynthesis.speak(u);
 }
 
 function quickSend(txt) {
