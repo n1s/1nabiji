@@ -55,9 +55,9 @@ assert '/contracts/' in app_contracts.__file__, f'stale contracts: {app_contract
 print('imports OK:', agent.clients.__file__)
 PY"
 
-echo "==> restarting services"
-ssh "$HOST" "sudo systemctl restart 1nabiji 1nabiji-telegram && sleep 12 && \
-  systemctl is-active 1nabiji 1nabiji-telegram"
+echo "==> restarting monolith"
+ssh "$HOST" "sudo systemctl restart 1nabiji && sleep 12 && \
+  systemctl is-active 1nabiji"
 
 echo "==> smoke test"
 curl -sf -o /dev/null https://dev.heybatumi.com/health && echo "health OK"

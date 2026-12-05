@@ -7,7 +7,7 @@ Measured 2026-12-06 on a1 (OCI, 2 vCPU, 951 MB RAM, 3 GB swap, 49 GB disk).
 | Process | RSS | Notes |
 |---|---|---|
 | `1nabiji` (monolith, uvicorn 1 worker) | 110 MB | FastAPI + LangGraph + aiogram + httpx |
-| `1nabiji-telegram` (bot + Mini App server) | 169 MB | second Python process, same venv |
+| `1nabiji-telegram` (bot + Mini App server) | 169 MB | second Python process, same venv; being merged into the monolith |
 | `tailscaled` | 41 MB | |
 | `caddy` | 26 MB | TLS + reverse proxy |
 | OS + unattended-upgrades | ~250 MB | |
@@ -35,9 +35,9 @@ TLS and static files for free.
 ### The real risks, not RAM
 
 1. **Two Python processes duplicate imports.** `app.main` and
-   `app.channels.telegram` both import FastAPI, aiogram, LangGraph. Merging the
-   bot into the monolith's own polling task (one process, one lifespan) would
-   save ~150 MB. Do that before worrying about the CPU.
+   `app.channels.telegram` both import FastAPI, aiogram, LangGraph. The bot is
+   being merged into the monolith's own polling task (one process, one
+   lifespan) to save ~150 MB. Do that before worrying about the CPU.
 2. **No swap pressure today, but no headroom either.** 338 MB free with 3 GB
    swap. A memory leak in a long-lived process would page, not crash — slow but
    survivable. `MemoryMax=512M` on the monolith and `256M` on the bot turn a
