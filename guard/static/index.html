@@ -281,6 +281,7 @@
       <div class="btn-row">
         <button onclick="signVoiceIntent()">1. Sign Voice Intent (Ed25519)</button>
         <button class="green" onclick="authorizePayment()">2. POST /guard/authorize/payment</button>
+        <button class="amber" onclick="copyLastPaymentToken(this)">Copy PaymentToken JSON</button>
         <button class="primary" onclick="verifyLastPaymentToken()">3. Verify &amp; Consume Token</button>
       </div>
       <div class="btn-row">
@@ -323,6 +324,7 @@
       </div>
       <div class="btn-row">
         <button class="green" onclick="authorizeRefund()">Authorize Refund</button>
+        <button class="amber" onclick="copyLastRefundToken(this)">Copy RefundToken JSON</button>
         <button class="amber" onclick="presetRefundDispute()">Preset: &gt;25 GEL Dispute</button>
         <button class="danger" onclick="presetRefundVisualInjection()">Preset: Visual Injection</button>
         <button class="primary" onclick="verifyLastRefundToken()">Verify Refund Token</button>
@@ -530,6 +532,47 @@
         document.getElementById("paymentOut").textContent = "Error: " + e.message;
       }
       await refreshStatus();
+    }
+
+    async function copyJsonToClipboard(obj, btn, outId, missingMsg) {
+      if (!obj) {
+        document.getElementById(outId).textContent = missingMsg;
+        return;
+      }
+      const text = JSON.stringify(obj, null, 2);
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      if (btn) {
+        const prev = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = prev; }, 1500);
+      }
+    }
+
+    async function copyLastPaymentToken(btn) {
+      await copyJsonToClipboard(
+        state.lastPaymentToken,
+        btn,
+        "paymentOut",
+        "No PaymentToken yet — run step 2 (Authorize Payment) or HITL Approve first."
+      );
+    }
+
+    async function copyLastRefundToken(btn) {
+      await copyJsonToClipboard(
+        state.lastRefundToken,
+        btn,
+        "refundOut",
+        "No RefundToken yet — run Authorize Refund first."
+      );
     }
 
     async function verifyLastPaymentToken() {

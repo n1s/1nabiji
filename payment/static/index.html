@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZariCart Payment — Rail 1: TBC Sandbox (GEL)</title>
+  <style>
+    :root {
+      --bg: #0b1020; --panel: #131b31; --panel-2: #192340;
+      --border: #2a375c; --text: #e6ecf8; --muted: #93a3c7;
+      --accent: #38bdf8; --green: #22c55e; --red: #ef4444; --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, Segoe UI, system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
+    header { padding: 16px 24px; background: #0f162a; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    header h1 { margin: 0; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .badges { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--panel); }
+    .badge.ok { color: #86efac; border-color: #166534; background: #052e16; }
+    .badge.warn { color: #fde68a; border-color: #92400e; background: #451a03; }
+    .container { max-width: 1400px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(430px, 1fr)); gap: 16px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .card.full { grid-column: 1 / -1; }
+    .card h2 { margin: 0; font-size: 16px; color: var(--accent); display: flex; justify-content: space-between; align-items: center; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+    input, select, textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: #0d1426; color: var(--text); font-size: 13px; }
+    textarea { min-height: 90px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    button { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); cursor: pointer; font-weight: 600; font-size: 12.5px; }
+    button:hover { filter: brightness(1.15); }
+    button.green { background: #15803d; border-color: #166534; }
+    button.primary { background: #0284c7; border-color: #0369a1; }
+    button.danger { background: #b91c1c; border-color: #991b1b; }
+    button.amber { background: #b45309; border-color: #92400e; }
+    pre { margin: 0; background: #070b16; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; overflow: auto; max-height: 280px; white-space: pre-wrap; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>ZariCart Payment — Rail 1: TBC Sandbox (GEL)</h1>
+      <div class="sub">Zero-Bypass Guard Ed25519 Verification • Idempotency Protection • TBC OAuth &amp; Recurring (recId) • Webhook + Polling • Cancel/Refund</div>
+    </div>
+    <div class="badges">
+      <span id="badgeTBC" class="badge warn">TBC OAuth: checking...</span>
+      <span id="badgeFX" class="badge">TBC USD Rate: ...</span>
+      <button onclick="refreshAll()">Refresh Status</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2>1. Execute Payment (POST /payment/pay)</h2>
+      <div>
+        <label>Guard PaymentToken JSON (from Guard :8004 — leave empty to test 403 block!)</label>
+        <textarea id="payTokenJson" placeholder='Paste payment_token JSON from Guard :8004...'></textarea>
+      </div>
+      <div class="row">
+        <div>
+          <label>Idempotency Key</label>
+          <input id="payIdem" value="idem-demo-001" />
+        </div>
+        <div>
+          <label>Recurring Card (recId)</label>
+          <input id="payRecId" value="rec_tbc_family_4421" />
+        </div>
+        <div>
+          <label>Simulate Bank Error</label>
+          <select id="payBankErr">
+            <option value="none">none (Normal Succeeded)</option>
+            <option value="insufficient_funds">insufficient_funds (TBC-51)</option>
+            <option value="bank_timeout">bank_timeout (TBC-91)</option>
+            <option value="card_expired">card_expired (TBC-54)</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-top: 8px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input id="paySyncMerchant" type="checkbox" checked style="width:auto;" />
+          <span>Sync Merchant UCP Checkout (:8003) on Succeeded (creates delivery order)</span>
+        </label>
+      </div>
+      <div class="btn-row">
+        <button class="green" onclick="execPay(false)">Pay Sync</button>
+        <button class="primary" onclick="execPay(true)">Pay Async (Processing -&gt; Poll/Callback)</button>
+        <button class="danger" onclick="testNoToken()">Test Zero-Token Block (403)</button>
+        <button onclick="pollLastPay()">Poll Status</button>
+        <button class="amber" onclick="sendCallback()">Send TBC Callback</button>
+      </div>
+      <pre id="payOut">{}</pre>
+    </section>
+
+    <section class="card">
+      <h2>2. TBC Cancel / Refund (POST /payment/refund)</h2>
+      <div>
+        <label>Guard RefundToken JSON (from Guard :8004 /authorize/refund)</label>
+        <textarea id="refTokenJson" placeholder='Paste refund_token JSON (or full /authorize/refund response) from Guard :8004...'></textarea>
+      </div>
+      <div class="row">
+        <div>
+          <label>Original Pay ID</label>
+          <input id="refPayId" placeholder="tbc_pay_..." />
+        </div>
+        <div>
+          <label>Refund Idempotency Key</label>
+          <input id="refIdem" value="ref-idem-001" />
+        </div>
+        <div>
+          <label>Amount GEL (optional)</label>
+          <input id="refAmt" type="number" step="0.01" placeholder="From token" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="green" onclick="execRefund()">Execute TBC Cancel / Refund</button>
+      </div>
+      <pre id="refOut">{}</pre>
+    </section>
+
+    <section class="card full">
+      <h2>
+        <span>3. Saved Recurring Cards (recId) &amp; Payment Ledger</span>
+        <button onclick="refreshAll()">Reload Ledger</button>
+      </h2>
+      <div class="row">
+        <pre id="cardsOut">{}</pre>
+        <pre id="historyOut">{}</pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let lastPayId = "";
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+      const data = await res.json();
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${data.detail || JSON.stringify(data)}`);
+      return data;
+    }
+
+    function parseTokenInput(raw, nestedKey, label) {
+      if (!raw) return null;
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (e) {
+        throw new Error(
+          `Invalid JSON in ${label}: ${e.message}. Paste the JSON copied from Guard :8004 (or leave empty to test 403 block).`
+        );
+      }
+      if (parsed && typeof parsed === "object" && parsed[nestedKey]) {
+        return parsed[nestedKey];
+      }
+      return parsed;
+    }
+
+    async function refreshAll() {
+      const [h, cards, hist] = await Promise.all([api("/health"), api("/payment/cards"), api("/payment/history")]);
+      const b = document.getElementById("badgeTBC");
+      b.textContent = h.tbc_live_oauth.authenticated
+        ? `TBC OAuth: LIVE (${h.tbc_live_oauth.mode})`
+        : `TBC Sandbox: ${h.tbc_live_oauth.mode}`;
+      b.className = "badge " + (h.tbc_live_oauth.authenticated ? "ok" : "warn");
+      document.getElementById("badgeFX").textContent = h.tbc_live_oauth.usd_buy
+        ? `TBC Commercial USD: buy ${h.tbc_live_oauth.usd_buy} / sell ${h.tbc_live_oauth.usd_sell}`
+        : "TBC Commercial FX: offline";
+      document.getElementById("cardsOut").textContent = JSON.stringify(cards, null, 2);
+      document.getElementById("historyOut").textContent = JSON.stringify(hist, null, 2);
+    }
+
+    async function execPay(asyncMode) {
+      try {
+        const raw = document.getElementById("payTokenJson").value.trim();
+        const tok = parseTokenInput(raw, "payment_token", "Guard PaymentToken JSON");
+        const res = await api("/payment/pay", {
+          method: "POST",
+          body: JSON.stringify({
+            payment_token: tok,
+            idempotency_key: document.getElementById("payIdem").value.trim(),
+            rec_id: document.getElementById("payRecId").value.trim(),
+            simulate_bank_error: document.getElementById("payBankErr").value,
+            async_mode: asyncMode,
+            sync_merchant_checkout: document.getElementById("paySyncMerchant").checked,
+          }),
+        });
+        lastPayId = res.pay_id;
+        document.getElementById("refPayId").value = lastPayId;
+        document.getElementById("payOut").textContent = JSON.stringify(res, null, 2);
+      } catch (e) {
+        document.getElementById("payOut").textContent = e.message;
+      }
+      await refreshAll();
+    }
+
+    async function testNoToken() {
+      try {
+        await api("/payment/pay", {
+          method: "POST",
+          body: JSON.stringify({ payment_token: null, idempotency_key: "no-token-" + Date.now() }),
+        });
+      } catch (e) {
+        document.getElementById("payOut").textContent = "Blocked as expected -> " + e.message;
+      }
+    }
+
+    async function pollLastPay() {
+      if (!lastPayId) return;
+      const res = await api(`/payment/tbc/status/${lastPayId}`);
+      document.getElementById("payOut").textContent = JSON.stringify(res, null, 2);
+      await refreshAll();
+    }
+
+    async function sendCallback() {
+      if (!lastPayId) return;
+      const res = await api("/payment/tbc/callback", {
+        method: "POST",
+        body: JSON.stringify({ PaymentId: lastPayId, Status: "Succeeded", ResultCode: "000" }),
+      });
+      document.getElementById("payOut").textContent = JSON.stringify(res, null, 2);
+      await refreshAll();
+    }
+
+    async function execRefund() {
+      try {
+        const raw = document.getElementById("refTokenJson").value.trim();
+        const tok = parseTokenInput(raw, "refund_token", "Guard RefundToken JSON");
+        const amtRaw = document.getElementById("refAmt").value.trim();
+        const res = await api("/payment/refund", {
+          method: "POST",
+          body: JSON.stringify({
+            refund_token: tok,
+            idempotency_key: document.getElementById("refIdem").value.trim(),
+            original_pay_id: document.getElementById("refPayId").value.trim(),
+            amount_gel: amtRaw ? parseFloat(amtRaw) : null,
+          }),
+        });
+        document.getElementById("refOut").textContent = JSON.stringify(res, null, 2);
+      } catch (e) {
+        document.getElementById("refOut").textContent = e.message;
+      }
+      await refreshAll();
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>
