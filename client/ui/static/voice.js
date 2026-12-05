@@ -169,7 +169,7 @@ class VoiceButton {
       const resp = await fetch(TTS_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, language: document.documentElement.lang || "ka" }),
       });
       if (!resp.ok || !resp.headers.get("content-type")?.includes("audio")) {
         throw new Error(`tts ${resp.status}`);

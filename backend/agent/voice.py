@@ -12,7 +12,7 @@ logger = logging.getLogger("1nabiji.agent.voice")
 
 
 class GroqSpeechClient:
-    """Speech-to-text adapter using Groq Whisper (whisper-large-v3-turbo) over OpenAI SDK."""
+    """Speech-to-text adapter using Groq Whisper (whisper-large-v3) over OpenAI SDK."""
 
     def __init__(
         self,
@@ -22,7 +22,7 @@ class GroqSpeechClient:
     ) -> None:
         self.api_key = (api_key if api_key is not None else settings.openai_api_key).strip()
         self.base_url = (base_url if base_url is not None else settings.openai_base_url).strip()
-        self.model = (model if model is not None else settings.stt_model).strip() or "whisper-large-v3-turbo"
+        self.model = (model if model is not None else settings.stt_model).strip() or "whisper-large-v3"
 
     @property
     def has_valid_key(self) -> bool:
@@ -56,6 +56,11 @@ class GroqSpeechClient:
             }
             if lang_arg:
                 kwargs["language"] = lang_arg
+            if lang_arg in (None, "ka"):
+                kwargs["prompt"] = (
+                    "გამარჯობა, მე მინდა ვიყიდო პროდუქტები: პური, რძე, კვერცხი, ყველი, "
+                    "შოკოლადი, კანფეტები, ყურძენი, ხინკალი, არაყი, ჭაჭა, წყალი, ყავა, ჩაი."
+                )
             resp = await client.audio.transcriptions.create(**kwargs)
         text = str(getattr(resp, "text", "") or "").strip()
         return TranscribeResponse(

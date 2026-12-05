@@ -200,28 +200,51 @@ async function send(text, confirmIntent = false) {
 
 /* --- voice out (progressive, falls back to browser speech) -------------- */
 
+function prepareSpeechText(text, targetLang = lang) {
+  const gelWord = targetLang === "ka" ? " ლარი" : (targetLang === "ru" ? " лари" : " GEL");
+  return String(text || "")
+    .replace(/₾/g, gelWord)
+    .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u2190-\u21FF\uFE0E\uFE0F\u200B-\u200D\uFEFF]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function speak(text) {
-  if (!text) return;
+  const clean = prepareSpeechText(text, lang);
+  if (!clean) return;
   try {
-    if (audioEl) { audioEl.pause(); audioEl = null; }
+    if (audioEl) {
+      audioEl.pause();
+      if (audioEl._blobUrl) URL.revokeObjectURL(audioEl._blobUrl);
+      audioEl = null;
+    }
     const r = await fetch("/api/voice/tts/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, language: lang, provider: "auto" }),
+      body: JSON.stringify({ text: clean, language: lang, provider: "auto" }),
     });
-    if (!r.ok) return browserSpeak(text);
+    if (!r.ok) return browserSpeak(clean);
     const blob = await r.blob();
-    if (!blob.size) return browserSpeak(text);
-    audioEl = new Audio(URL.createObjectURL(blob));
+    if (!blob.size) return browserSpeak(clean);
+    const url = URL.createObjectURL(blob);
+    audioEl = new Audio(url);
+    audioEl._blobUrl = url;
     await audioEl.play();
   } catch {
-    browserSpeak(text);
+    browserSpeak(clean);
   }
 }
 
 function browserSpeak(text) {
   if (!("speechSynthesis" in window)) return;
-  const u = new SpeechSynthesisUtterance(text);
+  const clean = prepareSpeechText(text, lang);
+  if (!clean) return;
+  const voices = speechSynthesis.getVoices ? speechSynthesis.getVoices() : [];
+  if (lang === "ka" && voices.length > 0 && !voices.some((v) => (v.lang || "").toLowerCase().startsWith("ka"))) {
+    // Do not fall back to a Russian/English OS voice that skips Georgian letters.
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(clean);
   u.lang = lang === "ka" ? "ka-GE" : "en-US";
   speechSynthesis.speak(u);
 }
@@ -267,10 +290,12 @@ async function toggleMic() {
       try {
         recStream?.getTracks().forEach((tr) => tr.stop());
       } catch {}
-      const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+      const mime = (mediaRecorder.mimeType || "audio/webm").split(";")[0].trim();
+      const ext = mime.includes("ogg") ? "ogg" : (mime.includes("mp4") ? "mp4" : "webm");
+      const blob = new Blob(recChunks, { type: mime });
       if (!blob.size) return;
       const fd = new FormData();
-      fd.append("file", blob, "voice.webm");
+      fd.append("file", blob, `voice.${ext}`);
       fd.append("language", lang);
       fd.append("provider", "auto");
       try {

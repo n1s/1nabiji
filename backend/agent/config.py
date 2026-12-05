@@ -77,7 +77,7 @@ def resolve_llm_profile(
         r_vision = r_model
     if not env_stt:
         env_stt = (
-            "whisper-large-v3-turbo"
+            "whisper-large-v3"
             if ("groq.com" in r_base or r_key.startswith("gsk_"))
             else "whisper-1"
         )
