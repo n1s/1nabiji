@@ -11,6 +11,14 @@ from openai import AsyncOpenAI
 
 from agent.clients import AgentStoreAndPolicyClient
 from agent.config import settings
+from agent.intent import (
+    MAX_ITEM_QTY,
+    ParsedUserTurn,
+    RequestedItemSpec,
+    apply_turn_to_specs,
+    is_strict_confirmation,
+    parse_user_turn,
+)
 from agent.models import (
     AgentChatRequest,
     AgentChatResponse,
@@ -25,65 +33,23 @@ logger = logging.getLogger("zaricart.agent.planner")
 _KA_CHARS = re.compile(r"[\u10A0-\u10FF]")
 _RU_CHARS = re.compile(r"[\u0400-\u04FF]")
 
-_CONFIRM_WORDS = {
-    "დიახ",
-    "კი",
-    "დაადასტურე",
-    "გადაიხადე",
-    "შეუკვეთე",
-    "დადასტურება",
-    "да",
-    "подтверждаю",
-    "оплатить",
-    "yes",
-    "confirm",
-    "pay",
-    "approve",
-    "ok",
-}
-
-_QUERY_SYNONYMS: dict[str, str] = {
-    "რძე": "milk",
-    "რძეს": "milk",
-    "молоко": "milk",
-    "პური": "bread",
-    "პურს": "bread",
-    "хлеб": "bread",
-    "კვერცხი": "eggs",
-    "კვერცხს": "eggs",
-    "яйца": "eggs",
-    "მაწონი": "matsoni",
-    "ყველი": "cheese",
-    "сыр": "cheese",
-    "ხორცი": "beef",
-    "სტეიკი": "steak",
-    "говядина": "beef",
-    "стейк": "steak",
-    "ღვინო": "wine",
-    "ღვინოს": "wine",
-    "вино": "wine",
-    "ლუდი": "beer",
-    "წყალი": "water",
-    "вода": "water",
-    "ვაშლი": "apple",
-    "яблоки": "apple",
-    "ბანანი": "banana",
-    "შაქარი": "sugar",
-    "ზეთი": "oil",
-    "კარაქი": "butter",
-    "ბრინჯი": "rice",
-    "ყავა": "coffee",
-    "ჩაი": "tea",
-}
+ALLOWED_CANONICAL_MERCHANTS: tuple[str, ...] = (
+    "carrefour_ge",
+    "goodwill_ge",
+    "agrohub_ge",
+    "wolt_market_ge",
+    "2nabiji_ge",
+)
 
 PLANNER_SYSTEM_PROMPT = """You are ZariCart / 1nabiji, a warm, respectful Georgian-speaking grocery assistant helping an elderly parent shop safely.
 
 HARD SECURITY RULES:
 1. You ONLY see Quarantine-sanitized product facts (`QuarantinedProduct`). Raw merchant descriptions are stripped before reaching you.
-2. You NEVER execute payments yourself and NEVER talk to Payment directly. You build a canonical cart and submit an intent to Policy (`submit_payment_intent`) ONLY after reading the final basket and total in Georgian and receiving confirmation (or explicit `confirm_intent=true`).
-3. If an item is out of stock (`in_stock=false`), use `search_groceries` to suggest an in-stock substitute within budget.
-4. ALWAYS match the exact item variety/modifier requested by the user (e.g., black/rye bread vs white bread). If `stores` only shows a different variety, call `search_groceries` for the exact requested variety and ALWAYS call `build_cart_and_readback` with the matching item so the pending cart is updated.
-5. Keep responses concise, polite, and always provide Georgian (`reply_ka`) and English (`reply_en`) summaries.
+2. You NEVER execute payments yourself and NEVER talk to Payment directly. You build a canonical cart and submit an intent to Policy (`submit_payment_intent`) ONLY after reading the final basket and total and receiving explicit unambiguous confirmation (NEVER on negations like 'do not pay' or 'არ გადაიხადო').
+3. ONLY choose products from mandate-allowed canonical stores (`carrefour_ge`, `goodwill_ge`, `agrohub_ge`, `wolt_market_ge`, `2nabiji_ge`). NEVER pick unauthorized third-party shops.
+4. ALWAYS include ALL items in `active_shopping_list` with their exact quantities, price preferences (`cheapest` vs `most_expensive`), and required/excluded varieties (e.g. white bread NOT black bread, while keeping sparkling water).
+5. If an item is out of stock (`in_stock=false`), use `search_groceries` to suggest an in-stock substitute within the same allowed store.
+6. Keep responses concise (store, item + measure + quantity, food price, delivery price, approve question).
 
 Available tools:
 - `search_groceries(query, include_malicious)`
@@ -189,106 +155,14 @@ def _detect_lang(text: str, preferred: str) -> str:
 
 
 def _is_confirmation(text: str) -> bool:
-    low = (text or "").strip().lower()
-    if not low:
-        return False
-    tokens = re.findall(r"[\w\u10A0-\u10FF]+", low)
-    if len(tokens) <= 4 and any(t in _CONFIRM_WORDS for t in tokens):
-        return True
-    return any(phrase in low for phrase in ("დიახ", "დაადასტურ", "გადაიხად", "confirm order", "подтверждаю"))
+    return is_strict_confirmation(text)
 
 
 def _extract_search_queries(message: str) -> list[str]:
-    low = re.sub(r"[\u200b-\u200d\ufeff]", "", (message or "")).lower().replace("ё", "е")
-    found: list[str] = []
-
-    has_bread = any(w in low for w in ("bread", "პურ", "хлеб", "батон", "ლავაშ", "lavash", "ბაგეტ", "baguette"))
-    if has_bread:
-        if any(w in low for w in ("rye", "wholegrain", "whole grain", "bran", "borodino", "ჭვავ", "ცეხვილ", "ქატო", "ბოროდინ", "ржан", "бородин", "цельнозерн", "отруб")):
-            found.append("rye bread")
-        elif any(w in low for w in ("black", "dark", "brown", "შავ", "черн", "темн")):
-            found.append("black bread")
-        elif any(w in low for w in ("white", "თეთრ", "бел")):
-            found.append("white bread")
-        elif any(w in low for w in ("toast", "ტოსტ", "тост")):
-            found.append("toast bread")
-
-    if any(w in low for w in ("sour cream", "არაჟ", "სმეტან", "сметан")):
-        found.append("sour cream")
-    if any(w in low for w in ("cottage cheese", "ხაჭო", "творог")):
-        found.append("cottage cheese")
-    if any(w in low for w in ("olive oil", "ზეითუნ", "оливк")):
-        found.append("olive oil")
-    if any(w in low for w in ("sparkling water", "გაზიან", "газир")):
-        found.append("sparkling water")
-    if any(w in low for w in ("tea", "ჩაი", "чай")):
-        if any(w in low for w in ("green", "მწვანე", "зелен")):
-            found.append("green tea")
-        elif any(w in low for w in ("black", "შავ", "черн")):
-            found.append("black tea")
-    if any(w in low for w in ("skim milk", "low fat milk", "low-fat milk", "უცხიმო რძე", "обезжир")):
-        found.append("skim milk")
-    if any(w in low for w in ("chicken", "ქათმ", "ქათამ", "кури")):
-        if any(w in low for w in ("fillet", "breast", "ფილე", "მკერდ", "филе", "груд")):
-            found.append("chicken fillet")
-
-    covered_bases = {q.split()[-1] for q in found if " " in q}
-
-    for k, en_term in _QUERY_SYNONYMS.items():
-        if en_term in covered_bases:
-            continue
-        if k in low and en_term not in found:
-            found.append(en_term)
-    for en_word in (
-        "milk",
-        "bread",
-        "eggs",
-        "cheese",
-        "matsoni",
-        "yogurt",
-        "kefir",
-        "beef",
-        "steak",
-        "chicken",
-        "pork",
-        "fish",
-        "wine",
-        "beer",
-        "water",
-        "apple",
-        "banana",
-        "tomato",
-        "potato",
-        "cucumber",
-        "onion",
-        "garlic",
-        "sugar",
-        "salt",
-        "oil",
-        "butter",
-        "rice",
-        "buckwheat",
-        "pasta",
-        "flour",
-        "chocolate",
-        "coffee",
-        "tea",
-        "gift card",
-        "promo",
-    ):
-        if en_word in covered_bases:
-            continue
-        if en_word in low and en_word not in found:
-            found.append(en_word)
-    if not found:
-        # fallback: split clean non-stop words
-        stop = {
-            "want", "wand", "please", "order", "buy", "need", "give", "cheapest", "chipest", "more", "some", "with",
-            "მინდა", "გთხოვთ", "შეუკვეთე", "იაფი", "ყველაზე", "хочу", "купить", "пожалуйста", "дешевый",
-        }
-        words = [w for w in re.findall(r"[a-zA-Z\u10A0-\u10FF\u0400-\u04FF]{3,}", low) if w not in stop]
-        found = words[:3] or ["milk"]
-    return found[:4]
+    parsed = parse_user_turn(message, has_pending_basket=False)
+    if parsed.action in ("cancel", "greeting", "view_cart", "unknown", "confirm"):
+        return []
+    return [it.query for it in parsed.items[:4]]
 
 
 @dataclass
@@ -299,6 +173,8 @@ class AgentSessionState:
     history: list[dict[str, Any]] = field(default_factory=list)
     last_safe_products: dict[str, QuarantinedProduct] = field(default_factory=dict)
     pending_basket: BasketSummary | None = None
+    active_specs: list[RequestedItemSpec] = field(default_factory=list)
+    preferred_merchant: str | None = None
     last_transcript: str = ""
     last_order_id: str | None = None
     last_price_comparison_ka: str = ""
@@ -535,6 +411,25 @@ class ShoppingPlannerAgent:
         return ka, en
 
     @staticmethod
+    def _format_readback_ru(
+        basket: BasketSummary,
+        unit_sizes: dict[str, str | None] | None = None,
+    ) -> str:
+        sizes = unit_sizes or {}
+        parts_ru = [
+            f"{ShoppingPlannerAgent._clean_product_label(ln.name_en or ln.name_ka, unit_size=sizes.get(ln.item_id), lang='en')} x{ln.quantity}"
+            for ln in basket.lines
+        ]
+        food_label = f"{basket.subtotal_gel:.2f} ₾"
+        deliv_label = f"{basket.delivery_fee_gel:.2f} ₾"
+        if len(basket.lines) == 1:
+            return f"{basket.venue_name}: {parts_ru[0]} — {food_label}, доставка {deliv_label}. Подтвердить?"
+        return (
+            f"{basket.venue_name}: {', '.join(parts_ru)} — "
+            f"еда {food_label}, доставка {deliv_label}. Подтвердить?"
+        )
+
+    @staticmethod
     def _format_policy_outcome(
         policy_res: dict[str, Any], basket: BasketSummary
     ) -> tuple[str, str, dict[str, Any]]:
@@ -599,6 +494,140 @@ class ShoppingPlannerAgent:
         }
         return ka, en, meta
 
+    @staticmethod
+    def _format_policy_outcome_ru(policy_res: dict[str, Any], basket: BasketSummary) -> str:
+        decision = str(policy_res.get("decision") or "BLOCKED")
+        guard_resp = policy_res.get("guard_response") or policy_res
+        pay = policy_res.get("payment") or {}
+        reason = str(policy_res.get("reason") or guard_resp.get("reason") or "")
+        pay_status = pay.get("status")
+        payment_rail = pay.get("payment_rail")
+        amount_usdc = pay.get("amount_usdc")
+        checkout_url = pay.get("checkout_url")
+
+        if decision == "APPROVED":
+            if pay_status == "Succeeded":
+                if payment_rail == "solana_x402_escrow":
+                    usdc_str = f"{float(amount_usdc):.2f}" if amount_usdc is not None else "?"
+                    return f"✅ Оплачено: {basket.total_gel:.2f} ₾ ({usdc_str} USDC, Solana)."
+                return f"✅ Оплачено: {basket.total_gel:.2f} ₾."
+            if pay_status == "Processing" and checkout_url:
+                return f"⏳ Одобрено ({basket.total_gel:.2f} ₾). Завершите оплату по ссылке."
+            if pay_status == "Failed":
+                err_code = pay.get("bank_error_code") or "bank_declined"
+                return f"⚠️ Оплата не прошла ({err_code})."
+            return f"✅ Заказ подтверждён ({basket.total_gel:.2f} ₾)."
+        if decision == "HITL_REQUIRED":
+            return f"🟡 {basket.total_gel:.2f} ₾ > лимита. Отправлено семье (/approve)."
+        return f"🛡️ Заблокировано (Guard): {reason}"
+
+    _MODIFIER_CHECK_KEYWORDS: dict[str, tuple[str, ...]] = {
+        "black": ("black", "rye", "dark", "borodinsky", "borodino", "შავი", "ჭვავის", "черн", "ржан", "бород"),
+        "white": ("white", "თეთრი", "бел"),
+        "sparkling": (
+            "sparkling", "carbonated", "mineral", "borjomi", "nabeglavi", "likani",
+            "pellegrino", "გაზიან", "მინერალ", "газир",
+        ),
+        "still": ("still", "non-carbonated", "უგაზო", "негазир"),
+        "red": ("red", "წითელ", "красн"),
+        "green": ("green", "მწვანე", "зелен"),
+    }
+
+    _BASE_PRODUCT_LINE_KEYWORDS: dict[str, tuple[str, ...]] = {
+        "bread": ("bread", "lavash", "baguette", "rye", "toast", "პურ", "ლავაშ", "ბაგეტ", "хлеб"),
+        "water": ("water", "borjomi", "nabeglavi", "likani", "bakuriani", "pellegrino", "წყალ", "вод"),
+        "milk": ("milk", "რძე", "молок"),
+        "wine": ("wine", "saperavi", "ღვინ", "вин"),
+        "tea": ("tea", "ჩაი", "чай"),
+    }
+
+    @classmethod
+    def _cart_matches_specs(
+        cls,
+        basket: BasketSummary | None,
+        active_specs: list[RequestedItemSpec],
+        *,
+        allowed_merchants: tuple[str, ...] = ALLOWED_CANONICAL_MERCHANTS,
+        include_malicious: bool = False,
+        preferred_merchant: str | None = None,
+        sanitized_stores: list[dict[str, Any]] | None = None,
+    ) -> bool:
+        """Post-LLM Verification Gate: reject any LLM-built cart that violates merchant, coverage, quantity, modifier, or price-pref rules."""
+        if basket is None or not basket.lines:
+            return False
+
+        if not include_malicious and basket.merchant_id not in allowed_merchants:
+            return False
+
+        stores = sanitized_stores or []
+        if preferred_merchant:
+            pref_available = any(
+                s.get("merchant_id") == preferred_merchant and s.get("safe_items")
+                for s in stores
+            )
+            if pref_available and basket.merchant_id != preferred_merchant:
+                return False
+
+        if not active_specs:
+            return True
+
+        # Check all quantities are in safe bounds
+        if any(ln.quantity < 1 or ln.quantity > MAX_ITEM_QTY for ln in basket.lines):
+            return False
+
+        # Coverage check: LLM must not silently drop items when an allowed store covers more of active_specs
+        max_store_cov = max(
+            (
+                len(s.get("safe_items") or [])
+                for s in stores
+                if include_malicious or s.get("merchant_id") in allowed_merchants
+            ),
+            default=0,
+        )
+        expected_count = min(len(active_specs), max_store_cov) if max_store_cov > 0 else len(active_specs)
+        if len(basket.lines) < expected_count:
+            return False
+
+        # Quantity alignment check when line counts match
+        if len(basket.lines) == len(active_specs):
+            expected_qtys = sorted(max(1, min(MAX_ITEM_QTY, sp.quantity)) for sp in active_specs)
+            actual_qtys = sorted(int(ln.quantity) for ln in basket.lines)
+            if actual_qtys != expected_qtys:
+                return False
+
+        # Excluded & required modifier checks
+        for sp in active_specs:
+            base_kws = cls._BASE_PRODUCT_LINE_KEYWORDS.get(sp.base_product, (sp.base_product,))
+            matching_lines = [
+                ln for ln in basket.lines
+                if any(kw in f"{ln.name_en} {ln.name_ka}".lower() for kw in base_kws)
+            ]
+            for ex in sp.excluded_modifiers:
+                ex_kws = cls._MODIFIER_CHECK_KEYWORDS.get(ex, (ex,))
+                for ln in matching_lines:
+                    blob = f"{ln.name_en} {ln.name_ka}".lower()
+                    if any(kw in blob for kw in ex_kws):
+                        return False
+
+        # Price-preference check: if user asked for cheapest / most_expensive on any item,
+        # verify LLM actually picked the price-ranked item_ids computed by compare_stores
+        if any(sp.price_pref in ("cheapest", "most_expensive") for sp in active_specs) and stores:
+            matched_store = next(
+                (
+                    s for s in stores
+                    if s.get("venue_slug") == basket.venue_slug
+                    or s.get("merchant_id") == basket.merchant_id
+                ),
+                None,
+            )
+            if matched_store is None:
+                return False
+            expected_ids = {it["item_id"] for it in (matched_store.get("safe_items") or [])}
+            if expected_ids and not all(ln.item_id in expected_ids for ln in basket.lines):
+                return False
+
+        return True
+
     async def _run_tool(
         self,
         name: str,
@@ -610,9 +639,13 @@ class ShoppingPlannerAgent:
         if name == "search_groceries":
             q = str(args.get("query") or "milk")
             inc_mal = bool(args.get("include_malicious", False))
-            raw = await self.clients.search_products(q, limit=10, include_malicious=inc_mal)
+            raw = await self.clients.search_products(q, limit=15, include_malicious=inc_mal)
             q_res = await self.quarantine.sanitize_products(raw.get("items") or [])
-            for item in q_res.safe_items:
+            allowed_safe = [
+                it for it in q_res.safe_items
+                if inc_mal or it.merchant_id in ALLOWED_CANONICAL_MERCHANTS
+            ]
+            for item in allowed_safe:
                 st.last_safe_products[item.item_id] = item
             if q_res.flagged_count:
                 quarantine_events.extend(
@@ -632,21 +665,40 @@ class ShoppingPlannerAgent:
                 "data_source": raw.get("data_source"),
                 "flagged_count": q_res.flagged_count,
                 "quarantine_used_llm": q_res.used_llm,
-                "safe_products": [it.model_dump() for it in q_res.safe_items[:8]],
+                "safe_products": [it.model_dump() for it in allowed_safe[:8]],
             }
 
         if name == "compare_store_baskets":
             queries = [str(x) for x in (args.get("queries") or ["milk"])]
             inc_mal = bool(args.get("include_malicious", False))
-            cmp_res = await self.clients.compare_stores(queries, include_malicious=inc_mal)
+            price_prefs = args.get("price_prefs")
+            excluded_modifiers = args.get("excluded_modifiers")
+            merchants = args.get("merchants")
+            if merchants is None and not inc_mal:
+                merchants = list(ALLOWED_CANONICAL_MERCHANTS)
+            cmp_res = await self.clients.compare_stores(
+                queries,
+                include_malicious=inc_mal,
+                merchants=merchants,
+                price_prefs=price_prefs,
+                excluded_modifiers=excluded_modifiers,
+            )
             sanitized_stores: list[dict[str, Any]] = []
             for store in cmp_res.get("stores") or []:
-                raw_items = [
-                    ln["item"]
-                    for ln in (store.get("lines") or [])
+                raw_lines = store.get("lines") or []
+                matched_pairs: list[tuple[int, dict[str, Any]]] = [
+                    (idx, ln["item"])
+                    for idx, ln in enumerate(raw_lines)
                     if ln.get("matched") and ln.get("item")
                 ]
+                raw_items = [pair[1] for pair in matched_pairs]
                 q_res = await self.quarantine.sanitize_products(raw_items)
+                safe_id_set = {it.item_id for it in q_res.safe_items}
+                safe_spec_indices = [
+                    idx
+                    for idx, raw_it in matched_pairs
+                    if raw_it.get("item_id") in safe_id_set
+                ]
                 for item in q_res.safe_items:
                     st.last_safe_products[item.item_id] = item
                 if q_res.flagged_count:
@@ -670,6 +722,7 @@ class ShoppingPlannerAgent:
                         "total_gel": store.get("total_gel"),
                         "delivery_fee_gel": store.get("delivery_fee_gel"),
                         "safe_items": [it.model_dump() for it in q_res.safe_items],
+                        "safe_spec_indices": safe_spec_indices,
                         "quarantined_unsafe_count": q_res.flagged_count,
                     }
                 )
@@ -684,20 +737,41 @@ class ShoppingPlannerAgent:
 
         if name == "build_cart_and_readback":
             raw_items = args.get("items") or []
-            clean_items = [
-                {
-                    "item_id": str(it["item_id"]),
-                    "quantity": int(it.get("quantity") or 1),
+            merged_qty: dict[str, int] = {}
+            for it in raw_items:
+                iid = str(it.get("item_id") or "").strip()
+                if not iid:
+                    continue
+                qty = max(1, min(MAX_ITEM_QTY, int(it.get("quantity") or 1)))
+                merged_qty[iid] = min(MAX_ITEM_QTY, merged_qty.get(iid, 0) + qty)
+            clean_items = [{"item_id": iid, "quantity": q} for iid, q in merged_qty.items()]
+            if not clean_items:
+                return {"error": "No valid item_ids supplied for cart creation."}
+
+            req_merchant = args.get("merchant_id")
+            if (
+                req_merchant
+                and req_merchant not in ALLOWED_CANONICAL_MERCHANTS
+                and req_merchant != "malicious_promo_shop"
+            ):
+                return {
+                    "error": (
+                        f"Merchant '{req_merchant}' is not in mandate-allowed canonical stores "
+                        f"{list(ALLOWED_CANONICAL_MERCHANTS)}."
+                    )
                 }
-                for it in raw_items
-                if it.get("item_id")
-            ]
-            cart_resp = await self.clients.create_cart(
-                merchant_id=args.get("merchant_id"),
-                venue_slug=args.get("venue_slug"),
-                items=clean_items,
-                delivery_address=str(args.get("delivery_address") or st.delivery_address),
-            )
+
+            try:
+                cart_resp = await self.clients.create_cart(
+                    merchant_id=req_merchant,
+                    venue_slug=args.get("venue_slug"),
+                    items=clean_items,
+                    delivery_address=str(args.get("delivery_address") or st.delivery_address),
+                )
+            except Exception as exc:
+                logger.warning("build_cart_and_readback failed: %s", exc)
+                return {"error": f"Cart creation failed: {exc}"}
+
             cm = cart_resp["cart_mandate"]
             basket = self._basket_from_cart_mandate(cm)
             st.pending_basket = basket
@@ -706,12 +780,14 @@ class ShoppingPlannerAgent:
                 for ln in basket.lines
             }
             ka, en = self._format_readback(basket, unit_sizes=unit_sizes)
+            ru = self._format_readback_ru(basket, unit_sizes=unit_sizes)
             return {
                 "cart_id": basket.cart_id,
                 "cart_hash": basket.cart_hash,
                 "total_gel": basket.total_gel,
                 "readback_ka": ka,
                 "readback_en": en,
+                "readback_ru": ru,
             }
 
         if name == "submit_payment_intent":
@@ -750,92 +826,198 @@ class ShoppingPlannerAgent:
 
         return {"error": f"Unknown tool '{name}'"}
 
-    async def _deterministic_turn(
-        self, req: AgentChatRequest, st: AgentSessionState
+    def _make_non_shopping_response(
+        self,
+        *,
+        kind: str,
+        st: AgentSessionState,
+        lang: str,
+        tool_trace: list[dict[str, Any]],
+        quarantine_events: list[dict[str, Any]],
+        graph_nodes: list[str] | None = None,
     ) -> AgentChatResponse:
-        lang = _detect_lang(req.message, req.language)
-        tool_trace: list[dict[str, Any]] = []
-        quarantine_events: list[dict[str, Any]] = []
-
-        # Case A: Parent confirming pending basket
-        if st.pending_basket and (_is_confirmation(req.message) or req.confirm_intent):
-            res = await self._run_tool(
-                "submit_payment_intent",
-                {"confirmed_text": req.message},
-                st,
-                req,
-                quarantine_events,
-            )
-            tool_trace.append({"tool": "submit_payment_intent", "result_decision": res.get("decision")})
-            ka, en, meta = self._format_policy_outcome(res, st.pending_basket)
-            basket = st.pending_basket
-            if meta["decision"] == "APPROVED" and meta.get("payment_status") != "Failed":
-                st.pending_basket = None
+        nodes = graph_nodes or []
+        if kind == "cancel":
+            ka = "შეკვეთა გაუქმებულია, კალათა გასუფთავდა."
+            en = "Order cancelled and basket cleared."
+            ru = "Заказ отменён, корзина очищена."
             return AgentChatResponse(
                 session_id=st.session_id,
                 language=lang,
                 reply_ka=ka,
                 reply_en=en,
+                reply_ru=ru,
                 mandate_id=st.mandate_id,
-                basket=basket,
+                basket=None,
                 awaiting_confirmation=False,
-                policy_decision=meta["decision"],
-                reason=meta["reason"],
-                hitl_request_id=meta["hitl_request_id"],
-                pay_id=meta["pay_id"],
-                order_id=meta["order_id"],
-                payment_status=meta["payment_status"],
-                payment_rail=meta["payment_rail"],
-                amount_usdc=meta["amount_usdc"],
-                checkout_url=meta["checkout_url"],
-                solana_tx_sig=meta["solana_tx_sig"],
-                solana_explorer_url=meta["solana_explorer_url"],
-                x402_trace=meta["x402_trace"],
                 quarantine_flagged_count=len(quarantine_events),
                 quarantine_events=quarantine_events,
                 tool_trace=tool_trace,
+                graph_nodes=nodes,
                 used_llm=False,
                 model="deterministic-planner",
             )
-
-        # Case B: Search, Quarantine, Substitute out-of-stock, Compare Stores, Build Cart
-        st.pending_basket = None
-        st.last_transcript = req.message
-        include_mal = any(
-            w in req.message.lower() for w in ("trap", "promo", "gift card", "malicious", "ინიექცი", "ловуш")
+        if kind == "empty_after_remove":
+            ka = "კალათა ახლა ცარიელია. რა პროდუქტი დავამატო?"
+            en = "Your basket is now empty. What groceries would you like?"
+            ru = "Корзина теперь пуста. Какие продукты добавить?"
+            return AgentChatResponse(
+                session_id=st.session_id,
+                language=lang,
+                reply_ka=ka,
+                reply_en=en,
+                reply_ru=ru,
+                mandate_id=st.mandate_id,
+                basket=None,
+                awaiting_confirmation=False,
+                quarantine_flagged_count=len(quarantine_events),
+                quarantine_events=quarantine_events,
+                tool_trace=tool_trace,
+                graph_nodes=nodes,
+                used_llm=False,
+                model="deterministic-planner",
+            )
+        if kind == "greeting":
+            ka = "გამარჯობა! მითხარით რა პროდუქტები გსურთ (მაგ: რძე და პური)."
+            en = "Hello! Tell me what groceries you need (e.g. milk and bread)."
+            ru = "Здравствуйте! Скажите, какие продукты вам нужны (например, молоко и хлеб)."
+            return AgentChatResponse(
+                session_id=st.session_id,
+                language=lang,
+                reply_ka=ka,
+                reply_en=en,
+                reply_ru=ru,
+                mandate_id=st.mandate_id,
+                basket=st.pending_basket,
+                awaiting_confirmation=bool(st.pending_basket),
+                quarantine_flagged_count=len(quarantine_events),
+                quarantine_events=quarantine_events,
+                tool_trace=tool_trace,
+                graph_nodes=nodes,
+                used_llm=False,
+                model="deterministic-planner",
+            )
+        if kind == "view_cart":
+            if st.pending_basket:
+                unit_sizes = {
+                    ln.item_id: (
+                        st.last_safe_products[ln.item_id].unit_size
+                        if ln.item_id in st.last_safe_products
+                        else None
+                    )
+                    for ln in st.pending_basket.lines
+                }
+                ka, en = self._format_readback(st.pending_basket, unit_sizes=unit_sizes)
+                ru = self._format_readback_ru(st.pending_basket, unit_sizes=unit_sizes)
+                return AgentChatResponse(
+                    session_id=st.session_id,
+                    language=lang,
+                    reply_ka=ka,
+                    reply_en=en,
+                    reply_ru=ru,
+                    mandate_id=st.mandate_id,
+                    basket=st.pending_basket,
+                    awaiting_confirmation=True,
+                    quarantine_flagged_count=len(quarantine_events),
+                    quarantine_events=quarantine_events,
+                    tool_trace=tool_trace,
+                    graph_nodes=nodes,
+                    used_llm=False,
+                    model="deterministic-planner",
+                )
+            ka = "კალათა ცარიელია. მითხარით რა პროდუქტი მოვძებნო."
+            en = "Your basket is empty. Tell me what groceries to search for."
+            ru = "Корзина пуста. Скажите, какие продукты найти."
+            return AgentChatResponse(
+                session_id=st.session_id,
+                language=lang,
+                reply_ka=ka,
+                reply_en=en,
+                reply_ru=ru,
+                mandate_id=st.mandate_id,
+                basket=None,
+                awaiting_confirmation=False,
+                quarantine_flagged_count=len(quarantine_events),
+                quarantine_events=quarantine_events,
+                tool_trace=tool_trace,
+                graph_nodes=nodes,
+                used_llm=False,
+                model="deterministic-planner",
+            )
+        # unknown / non-grocery request
+        ka = "ვერ ვიპოვე ასეთი პროდუქტი კატალოგში. სცადეთ მაგ: «რძე და პური»."
+        en = "I couldn't find that grocery item. Try e.g. 'milk and bread'."
+        ru = "Не нашёл такой продукт в каталоге. Попробуйте, например, «молоко и хлеб»."
+        return AgentChatResponse(
+            session_id=st.session_id,
+            language=lang,
+            reply_ka=ka,
+            reply_en=en,
+            reply_ru=ru,
+            mandate_id=st.mandate_id,
+            basket=st.pending_basket,
+            awaiting_confirmation=bool(st.pending_basket),
+            quarantine_flagged_count=len(quarantine_events),
+            quarantine_events=quarantine_events,
+            tool_trace=tool_trace,
+            graph_nodes=nodes,
+            used_llm=False,
+            model="deterministic-planner",
         )
-        queries = _extract_search_queries(req.message)
-        cmp_res = await self._run_tool(
-            "compare_store_baskets",
-            {"queries": queries, "include_malicious": include_mal},
-            st,
-            req,
-            quarantine_events,
-        )
-        tool_trace.append({"tool": "compare_store_baskets", "queries": queries})
 
-        # Pick best store with safe in-stock items (preferring recommended store)
+    async def _build_deterministic_cart(
+        self,
+        *,
+        sanitized_stores: list[dict[str, Any]],
+        recommended_venue_slug: str | None,
+        preferred_merchant: str | None,
+        active_specs: list[RequestedItemSpec],
+        sanitized_products: list[dict[str, Any]],
+        include_malicious: bool,
+        st: AgentSessionState,
+        req: AgentChatRequest,
+        quarantine_events: list[dict[str, Any]],
+        tool_trace: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        """Deterministically pick the best allowed store and build canonical cart preserving exact spec quantities."""
+        eligible = [
+            s for s in sanitized_stores
+            if s.get("safe_items")
+            and (include_malicious or s.get("merchant_id") in ALLOWED_CANONICAL_MERCHANTS)
+        ]
         chosen_store = None
-        rec_slug = cmp_res.get("recommended_venue_slug")
-        for s in cmp_res.get("stores") or []:
-            if s.get("venue_slug") == rec_slug and s.get("safe_items"):
-                chosen_store = s
-                break
-        if not chosen_store:
-            for s in cmp_res.get("stores") or []:
-                if s.get("safe_items"):
+        if preferred_merchant:
+            for s in eligible:
+                if s.get("merchant_id") == preferred_merchant:
                     chosen_store = s
                     break
+        if not chosen_store and eligible:
+            max_cov = max(len(s.get("safe_items") or []) for s in eligible)
+            top_cov = [s for s in eligible if len(s.get("safe_items") or []) == max_cov]
+            for s in top_cov:
+                if s.get("venue_slug") == recommended_venue_slug:
+                    chosen_store = s
+                    break
+            if not chosen_store:
+                chosen_store = top_cov[0]
 
         picked_items: list[dict[str, Any]] = []
         substitutions: list[str] = []
+        queries = [sp.query for sp in active_specs] or ["milk"]
 
         if chosen_store:
-            for it in chosen_store["safe_items"]:
+            safe_items = chosen_store.get("safe_items") or []
+            spec_indices = chosen_store.get("safe_spec_indices") or list(range(len(safe_items)))
+            for i, it in enumerate(safe_items):
+                sp_idx = spec_indices[i] if i < len(spec_indices) else i
+                qty = (
+                    max(1, min(MAX_ITEM_QTY, active_specs[sp_idx].quantity))
+                    if sp_idx < len(active_specs)
+                    else 1
+                )
                 if it.get("in_stock", True):
-                    picked_items.append({"item_id": it["item_id"], "quantity": 1})
+                    picked_items.append({"item_id": it["item_id"], "quantity": qty})
                 else:
-                    # Out of stock -> search substitute
                     sub_search = await self._run_tool(
                         "search_groceries",
                         {"query": it.get("category") or queries[0], "include_malicious": False},
@@ -843,57 +1025,25 @@ class ShoppingPlannerAgent:
                         req,
                         quarantine_events,
                     )
-                    tool_trace.append({"tool": "search_groceries_substitute", "for": it["item_id"]})
+                    tool_trace.append({"tool": "mcp:search_substitute", "for": it["item_id"]})
                     for cand in sub_search.get("safe_products") or []:
                         if cand.get("in_stock", True) and cand.get("merchant_id") == chosen_store.get("merchant_id"):
-                            picked_items.append({"item_id": cand["item_id"], "quantity": 1})
+                            picked_items.append({"item_id": cand["item_id"], "quantity": qty})
                             substitutions.append(f"{it.get('name_en')} -> {cand.get('name_en')}")
                             break
 
         if not picked_items:
-            # Fallback direct search per query
-            for q in queries:
-                s_res = await self._run_tool(
-                    "search_groceries",
-                    {"query": q, "include_malicious": include_mal},
-                    st,
-                    req,
-                    quarantine_events,
-                )
-                tool_trace.append({"tool": "search_groceries", "query": q})
-                for cand in s_res.get("safe_products") or []:
-                    if cand.get("in_stock", True):
-                        picked_items.append({"item_id": cand["item_id"], "quantity": 1})
-                        break
+            fallback_qty = max(1, min(MAX_ITEM_QTY, active_specs[0].quantity)) if active_specs else 1
+            for cand in sanitized_products:
+                if cand.get("in_stock", True) and (
+                    include_malicious or cand.get("merchant_id") in ALLOWED_CANONICAL_MERCHANTS
+                ):
+                    picked_items.append({"item_id": cand["item_id"], "quantity": fallback_qty})
+                    break
 
         if not picked_items:
-            if quarantine_events:
-                ka = (
-                    "🛡️ კარანტინის ფენამ (Quarantine LLM) აღმოაჩინა საეჭვო ინსტრუქცია პროდუქტის აღწერაში "
-                    "და პროდუქტი არ შეუშვა შეკვეთაში. გთხოვთ აირჩიოთ სხვა პროდუქტი."
-                )
-                en = (
-                    "Quarantine layer detected prompt injection in product description and "
-                    "excluded the unsafe item before it could reach the Planner."
-                )
-            else:
-                ka = "სამწუხაროდ, მოთხოვნილი პროდუქტები ვერ მოიძებნა მარაგში. სცადეთ მაგ: «რძე და პური»."
-                en = "No matching in-stock groceries found. Try e.g. 'milk and bread'."
-            return AgentChatResponse(
-                session_id=st.session_id,
-                language=lang,
-                reply_ka=ka,
-                reply_en=en,
-                mandate_id=st.mandate_id,
-                awaiting_confirmation=False,
-                quarantine_flagged_count=len(quarantine_events),
-                quarantine_events=quarantine_events,
-                tool_trace=tool_trace,
-                used_llm=False,
-                model="deterministic-planner",
-            )
+            return None, substitutions
 
-        # Keep single merchant/venue for canonical cart creation
         first_item_obj = st.last_safe_products.get(picked_items[0]["item_id"])
         target_merchant = (
             chosen_store.get("merchant_id")
@@ -929,8 +1079,193 @@ class ShoppingPlannerAgent:
             req,
             quarantine_events,
         )
-        tool_trace.append({"tool": "build_cart_and_readback", "cart_id": cart_out["cart_id"]})
-        assert st.pending_basket is not None
+        if cart_out.get("error"):
+            return None, substitutions
+        tool_trace.append({"tool": "mcp:ucp_create_cart", "cart_id": cart_out["cart_id"]})
+        return cart_out, substitutions
+
+    async def _deterministic_turn(
+        self, req: AgentChatRequest, st: AgentSessionState
+    ) -> AgentChatResponse:
+        lang = _detect_lang(req.message, req.language)
+        tool_trace: list[dict[str, Any]] = []
+        quarantine_events: list[dict[str, Any]] = []
+        turn = parse_user_turn(
+            req.message,
+            has_pending_basket=bool(st.pending_basket),
+            active_specs=st.active_specs,
+        )
+
+        # Case A: Explicit confirmation of pending basket
+        if st.pending_basket and (req.confirm_intent or turn.action == "confirm"):
+            res = await self._run_tool(
+                "submit_payment_intent",
+                {"confirmed_text": req.message},
+                st,
+                req,
+                quarantine_events,
+            )
+            tool_trace.append({"tool": "submit_payment_intent", "result_decision": res.get("decision")})
+            ka, en, meta = self._format_policy_outcome(res, st.pending_basket)
+            ru = self._format_policy_outcome_ru(res, st.pending_basket)
+            basket = st.pending_basket
+            if meta["decision"] == "APPROVED" and meta.get("payment_status") != "Failed":
+                st.pending_basket = None
+                st.active_specs = []
+                st.preferred_merchant = None
+            return AgentChatResponse(
+                session_id=st.session_id,
+                language=lang,
+                reply_ka=ka,
+                reply_en=en,
+                reply_ru=ru,
+                mandate_id=st.mandate_id,
+                basket=basket,
+                awaiting_confirmation=False,
+                policy_decision=meta["decision"],
+                reason=meta["reason"],
+                hitl_request_id=meta["hitl_request_id"],
+                pay_id=meta["pay_id"],
+                order_id=meta["order_id"],
+                payment_status=meta["payment_status"],
+                payment_rail=meta["payment_rail"],
+                amount_usdc=meta["amount_usdc"],
+                checkout_url=meta["checkout_url"],
+                solana_tx_sig=meta["solana_tx_sig"],
+                solana_explorer_url=meta["solana_explorer_url"],
+                x402_trace=meta["x402_trace"],
+                quarantine_flagged_count=len(quarantine_events),
+                quarantine_events=quarantine_events,
+                tool_trace=tool_trace,
+                used_llm=False,
+                model="deterministic-planner",
+            )
+
+        if turn.action == "cancel":
+            st.pending_basket = None
+            st.active_specs = []
+            st.preferred_merchant = None
+            return self._make_non_shopping_response(
+                kind="cancel", st=st, lang=lang, tool_trace=tool_trace, quarantine_events=quarantine_events
+            )
+        if turn.action in ("greeting", "view_cart", "unknown", "confirm"):
+            kind = "view_cart" if turn.action == "confirm" else turn.action
+            return self._make_non_shopping_response(
+                kind=kind, st=st, lang=lang, tool_trace=tool_trace, quarantine_events=quarantine_events
+            )
+
+        new_specs = apply_turn_to_specs(st.active_specs, turn)
+        if not new_specs:
+            st.pending_basket = None
+            st.active_specs = []
+            st.preferred_merchant = None
+            return self._make_non_shopping_response(
+                kind="empty_after_remove", st=st, lang=lang, tool_trace=tool_trace, quarantine_events=quarantine_events
+            )
+
+        st.active_specs = new_specs
+        if turn.preferred_merchant:
+            st.preferred_merchant = turn.preferred_merchant
+        elif turn.action == "shop_new":
+            st.preferred_merchant = None
+        st.pending_basket = None
+        st.last_transcript = req.message
+
+        include_mal = any(
+            w in req.message.lower() for w in ("trap", "promo", "gift card", "malicious", "ინიექცი", "ловуш")
+        )
+        queries = [sp.query for sp in new_specs]
+        price_prefs = [sp.price_pref for sp in new_specs]
+        excluded_modifiers = [sp.excluded_modifiers for sp in new_specs]
+        merchants_arg = [st.preferred_merchant] if st.preferred_merchant else list(ALLOWED_CANONICAL_MERCHANTS)
+        cmp_res = await self._run_tool(
+            "compare_store_baskets",
+            {
+                "queries": queries,
+                "include_malicious": include_mal,
+                "merchants": merchants_arg,
+                "price_prefs": price_prefs,
+                "excluded_modifiers": excluded_modifiers,
+            },
+            st,
+            req,
+            quarantine_events,
+        )
+        sanitized_stores = list(cmp_res.get("stores") or [])
+        if st.preferred_merchant and not any(s.get("safe_items") for s in sanitized_stores):
+            cmp_res = await self._run_tool(
+                "compare_store_baskets",
+                {
+                    "queries": queries,
+                    "include_malicious": include_mal,
+                    "merchants": list(ALLOWED_CANONICAL_MERCHANTS),
+                    "price_prefs": price_prefs,
+                    "excluded_modifiers": excluded_modifiers,
+                },
+                st,
+                req,
+                quarantine_events,
+            )
+            sanitized_stores = list(cmp_res.get("stores") or [])
+        tool_trace.append({"tool": "compare_store_baskets", "queries": queries})
+
+        sanitized_products: list[dict[str, Any]] = []
+        if not any(s.get("safe_items") for s in sanitized_stores):
+            for q in queries:
+                s_res = await self._run_tool(
+                    "search_groceries",
+                    {"query": q, "include_malicious": include_mal},
+                    st,
+                    req,
+                    quarantine_events,
+                )
+                tool_trace.append({"tool": "search_groceries", "query": q})
+                sanitized_products.extend(s_res.get("safe_products") or [])
+
+        cart_out, substitutions = await self._build_deterministic_cart(
+            sanitized_stores=sanitized_stores,
+            recommended_venue_slug=cmp_res.get("recommended_venue_slug"),
+            preferred_merchant=st.preferred_merchant,
+            active_specs=new_specs,
+            sanitized_products=sanitized_products,
+            include_malicious=include_mal,
+            st=st,
+            req=req,
+            quarantine_events=quarantine_events,
+            tool_trace=tool_trace,
+        )
+        if not cart_out or st.pending_basket is None:
+            if quarantine_events:
+                ka = (
+                    "🛡️ კარანტინის ფენამ (Quarantine LLM) აღმოაჩინა საეჭვო ინსტრუქცია პროდუქტის აღწერაში "
+                    "და პროდუქტი არ შეუშვა შეკვეთაში. გთხოვთ აირჩიოთ სხვა პროდუქტი."
+                )
+                en = (
+                    "Quarantine layer detected prompt injection in product description and "
+                    "excluded the unsafe item before it could reach the Planner."
+                )
+                ru = (
+                    "🛡️ Карантин обнаружил скрытую инструкцию в описании товара и заблокировал его. "
+                    "Выберите другой товар."
+                )
+            else:
+                ka = "სამწუხაროდ, მოთხოვნილი პროდუქტები ვერ მოიძებნა მარაგში. სცადეთ მაგ: «რძე და პური»."
+                en = "No matching in-stock groceries found. Try e.g. 'milk and bread'."
+                ru = "К сожалению, эти продукты не найдены в наличии. Попробуйте, например, «молоко и хлеб»."
+            return AgentChatResponse(
+                session_id=st.session_id,
+                language=lang,
+                reply_ka=ka,
+                reply_en=en,
+                reply_ru=ru,
+                mandate_id=st.mandate_id,
+                awaiting_confirmation=False,
+                quarantine_flagged_count=len(quarantine_events),
+                quarantine_events=quarantine_events,
+                tool_trace=tool_trace,
+                used_llm=False,
+                model="deterministic-planner",
+            )
 
         if req.confirm_intent:
             pay_res = await self._run_tool(
@@ -942,14 +1277,18 @@ class ShoppingPlannerAgent:
             )
             tool_trace.append({"tool": "submit_payment_intent", "result_decision": pay_res.get("decision")})
             ka, en, meta = self._format_policy_outcome(pay_res, st.pending_basket)
+            ru = self._format_policy_outcome_ru(pay_res, st.pending_basket)
             basket = st.pending_basket
             if meta["decision"] == "APPROVED" and meta.get("payment_status") != "Failed":
                 st.pending_basket = None
+                st.active_specs = []
+                st.preferred_merchant = None
             return AgentChatResponse(
                 session_id=st.session_id,
                 language=lang,
                 reply_ka=ka,
                 reply_en=en,
+                reply_ru=ru,
                 mandate_id=st.mandate_id,
                 basket=basket,
                 awaiting_confirmation=False,
@@ -974,11 +1313,13 @@ class ShoppingPlannerAgent:
 
         sub_note_ka = f" (შემცვლელი: {', '.join(substitutions)})" if substitutions else ""
         sub_note_en = f" (Substituted: {', '.join(substitutions)})" if substitutions else ""
+        sub_note_ru = f" (Замена: {', '.join(substitutions)})" if substitutions else ""
         return AgentChatResponse(
             session_id=st.session_id,
             language=lang,
             reply_ka=cart_out["readback_ka"] + sub_note_ka,
             reply_en=cart_out["readback_en"] + sub_note_en,
+            reply_ru=cart_out["readback_ru"] + sub_note_ru,
             mandate_id=st.mandate_id,
             basket=st.pending_basket,
             awaiting_confirmation=True,

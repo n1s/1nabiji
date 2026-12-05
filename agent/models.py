@@ -84,6 +84,7 @@ class AgentChatResponse(BaseModel):
     language: str = "ka"
     reply_ka: str
     reply_en: str
+    reply_ru: str = ""
     price_comparison_ka: str = ""
     price_comparison_en: str = ""
     mandate_id: str | None = None

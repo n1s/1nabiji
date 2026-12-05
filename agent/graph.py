@@ -19,6 +19,8 @@ class DualLLMGraphState(TypedDict, total=False):
     st: Any
     lang: str
     is_confirmation_only: bool
+    turn_action: str
+    active_specs: list[Any]
     queries: list[str]
     include_malicious: bool
     sanitized_stores: list[dict[str, Any]]
@@ -35,6 +37,7 @@ class DualLLMGraphState(TypedDict, total=False):
     policy_res: dict[str, Any] | None
     reply_ka: str
     reply_en: str
+    reply_ru: str
     used_llm: bool
     model: str
     response: AgentChatResponse | None
@@ -42,11 +45,12 @@ class DualLLMGraphState(TypedDict, total=False):
 
 def build_dual_llm_graph(planner: ShoppingPlannerAgent):
     """Build LangGraph StateGraph isolating Quarantine (MCP raw text) -> Planner -> Policy."""
+    from agent.intent import apply_turn_to_specs, parse_user_turn
     from agent.planner import (
+        ALLOWED_CANONICAL_MERCHANTS,
         PLANNER_SYSTEM_PROMPT,
         PLANNER_TOOLS,
         _detect_lang,
-        _extract_search_queries,
         _is_confirmation,
     )
 
@@ -59,11 +63,18 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
         quarantine_events = list(state.get("quarantine_events") or [])
         tool_trace = list(state.get("tool_trace") or [])
 
-        # Confirmation turn for an already-prepared canonical cart skips catalog search
-        if st.pending_basket and (_is_confirmation(req.message) or req.confirm_intent):
+        turn = parse_user_turn(
+            req.message,
+            has_pending_basket=bool(st.pending_basket),
+            active_specs=st.active_specs,
+        )
+
+        # 1. Explicit unambiguous confirmation turn for an already-prepared canonical cart
+        if st.pending_basket and (req.confirm_intent or turn.action == "confirm"):
             return {
                 "lang": lang,
                 "is_confirmation_only": True,
+                "turn_action": "confirm",
                 "need_payment": True,
                 "graph_nodes": nodes,
                 "quarantine_events": quarantine_events,
@@ -72,26 +83,133 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                 "price_comparison_en": st.last_price_comparison_en,
             }
 
-        # New shopping request replaces any unconfirmed previous basket
+        # 2. Cancel / negate payment / clear basket
+        if turn.action == "cancel":
+            st.pending_basket = None
+            st.active_specs = []
+            st.preferred_merchant = None
+            resp = planner._make_non_shopping_response(
+                kind="cancel",
+                st=st,
+                lang=lang,
+                tool_trace=tool_trace,
+                quarantine_events=quarantine_events,
+                graph_nodes=nodes,
+            )
+            return {
+                "lang": lang,
+                "is_confirmation_only": False,
+                "turn_action": "cancel",
+                "need_payment": False,
+                "graph_nodes": nodes,
+                "quarantine_events": quarantine_events,
+                "tool_trace": tool_trace,
+                "response": resp,
+            }
+
+        # 3. Greeting, view_cart, unknown non-grocery text, or confirm when cart is empty
+        if turn.action in ("greeting", "view_cart", "unknown", "confirm"):
+            kind = "view_cart" if turn.action == "confirm" else turn.action
+            resp = planner._make_non_shopping_response(
+                kind=kind,
+                st=st,
+                lang=lang,
+                tool_trace=tool_trace,
+                quarantine_events=quarantine_events,
+                graph_nodes=nodes,
+            )
+            return {
+                "lang": lang,
+                "is_confirmation_only": False,
+                "turn_action": turn.action,
+                "need_payment": False,
+                "graph_nodes": nodes,
+                "quarantine_events": quarantine_events,
+                "tool_trace": tool_trace,
+                "response": resp,
+            }
+
+        # 4. Multi-turn shopping / edit merge (shop_new, cart_add, cart_remove, cart_replace, cart_qty)
+        new_specs = apply_turn_to_specs(st.active_specs, turn)
+        if not new_specs:
+            st.pending_basket = None
+            st.active_specs = []
+            st.preferred_merchant = None
+            resp = planner._make_non_shopping_response(
+                kind="empty_after_remove",
+                st=st,
+                lang=lang,
+                tool_trace=tool_trace,
+                quarantine_events=quarantine_events,
+                graph_nodes=nodes,
+            )
+            return {
+                "lang": lang,
+                "is_confirmation_only": False,
+                "turn_action": turn.action,
+                "need_payment": False,
+                "graph_nodes": nodes,
+                "quarantine_events": quarantine_events,
+                "tool_trace": tool_trace,
+                "response": resp,
+            }
+
+        st.active_specs = new_specs
+        if turn.preferred_merchant:
+            st.preferred_merchant = turn.preferred_merchant
+        elif turn.action == "shop_new":
+            st.preferred_merchant = None
+
+        # Rebuild unconfirmed basket from authoritative catalog for new_specs
         st.pending_basket = None
         st.last_transcript = req.message
         include_mal = any(
             w in req.message.lower()
             for w in ("trap", "promo", "gift card", "malicious", "ინიექცი", "ловуш")
         )
-        queries = _extract_search_queries(req.message)
+        queries = [sp.query for sp in new_specs]
+        price_prefs = [sp.price_pref for sp in new_specs]
+        excluded_modifiers = [sp.excluded_modifiers for sp in new_specs]
+        merchants_arg = (
+            [st.preferred_merchant]
+            if st.preferred_merchant
+            else list(ALLOWED_CANONICAL_MERCHANTS)
+        )
 
         # Fetch from Merchant MCP (POST /mcp -> ucp_compare_stores) and run QuarantineExtractor
         cmp_res = await planner._run_tool(
             "compare_store_baskets",
-            {"queries": queries, "include_malicious": include_mal},
+            {
+                "queries": queries,
+                "include_malicious": include_mal,
+                "merchants": merchants_arg,
+                "price_prefs": price_prefs,
+                "excluded_modifiers": excluded_modifiers,
+            },
             st,
             req,
             quarantine_events,
         )
+        sanitized_stores = list(cmp_res.get("stores") or [])
+        # If user asked for a specific store that had 0 matching items, fall back to all allowed stores
+        if st.preferred_merchant and not any(s.get("safe_items") for s in sanitized_stores):
+            cmp_res = await planner._run_tool(
+                "compare_store_baskets",
+                {
+                    "queries": queries,
+                    "include_malicious": include_mal,
+                    "merchants": list(ALLOWED_CANONICAL_MERCHANTS),
+                    "price_prefs": price_prefs,
+                    "excluded_modifiers": excluded_modifiers,
+                },
+                st,
+                req,
+                quarantine_events,
+            )
+            sanitized_stores = list(cmp_res.get("stores") or [])
+
         tool_trace.append({"tool": "mcp:ucp_compare_stores", "queries": queries})
 
-        sanitized_stores = list(cmp_res.get("stores") or [])
         price_ka = str(cmp_res.get("summary_ka") or "").strip()
         price_en = str(cmp_res.get("summary_en") or "").strip()
         st.last_price_comparison_ka = price_ka
@@ -114,6 +232,8 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
         return {
             "lang": lang,
             "is_confirmation_only": False,
+            "turn_action": turn.action,
+            "active_specs": new_specs,
             "queries": queries,
             "include_malicious": include_mal,
             "sanitized_stores": sanitized_stores,
@@ -139,6 +259,18 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
         price_ka = str(state.get("price_comparison_ka") or "")
         price_en = str(state.get("price_comparison_en") or "")
 
+        # Early exit for cancel / greeting / view_cart / unknown / empty-after-remove
+        if state.get("response") is not None:
+            resp_obj = state["response"]
+            resp_obj.graph_nodes = nodes
+            return {
+                "graph_nodes": nodes,
+                "quarantine_events": quarantine_events,
+                "tool_trace": tool_trace,
+                "need_payment": False,
+                "response": resp_obj,
+            }
+
         if state.get("is_confirmation_only"):
             return {
                 "graph_nodes": nodes,
@@ -146,6 +278,10 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                 "used_llm": False,
                 "model": "deterministic-planner",
             }
+
+        active_specs = list(state.get("active_specs") or st.active_specs or [])
+        sanitized_stores = list(state.get("sanitized_stores") or [])
+        include_mal = bool(state.get("include_malicious", False))
 
         used_llm = False
         used_model = "deterministic-planner"
@@ -155,11 +291,24 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
         if planner.has_valid_key:
             try:
                 sanitized_context = {
+                    "allowed_merchants": list(ALLOWED_CANONICAL_MERCHANTS),
+                    "preferred_merchant": st.preferred_merchant,
+                    "active_shopping_list": [
+                        {
+                            "query": sp.query,
+                            "base_product": sp.base_product,
+                            "quantity": sp.quantity,
+                            "price_pref": sp.price_pref,
+                            "required_modifiers": sp.required_modifiers,
+                            "excluded_modifiers": sp.excluded_modifiers,
+                        }
+                        for sp in active_specs
+                    ],
                     "price_comparison_ka": price_ka,
                     "price_comparison_en": price_en,
                     "recommended_merchant_id": state.get("recommended_merchant_id"),
                     "recommended_venue_slug": state.get("recommended_venue_slug"),
-                    "stores": state.get("sanitized_stores") or [],
+                    "stores": sanitized_stores,
                     "fallback_safe_products": state.get("sanitized_products") or [],
                     "quarantine_blocked_count": len(quarantine_events),
                 }
@@ -238,55 +387,41 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
             except Exception as exc:
                 logger.warning("Planner LLM node failed (%s); using deterministic selection", exc)
 
-        # Ensure canonical cart is built from sanitized store data if LLM didn't build one yet
+        # Post-LLM Cart Verification Gate: reject unauthorized merchants, dropped items,
+        # wrong quantities, violated exclusions, or ignored price preferences
+        if st.pending_basket is not None and not planner._cart_matches_specs(
+            st.pending_basket,
+            active_specs,
+            allowed_merchants=ALLOWED_CANONICAL_MERCHANTS,
+            include_malicious=include_mal,
+            preferred_merchant=st.preferred_merchant,
+            sanitized_stores=sanitized_stores,
+        ):
+            logger.warning(
+                "Post-LLM cart failed verification gate (merchant=%s, lines=%d); rebuilding deterministically",
+                st.pending_basket.merchant_id,
+                len(st.pending_basket.lines),
+            )
+            st.pending_basket = None
+            used_llm = False
+            used_model = "deterministic-planner"
+
+        # Ensure canonical cart is built from sanitized store data if LLM didn't build a verified one
         substitutions: list[str] = []
         if st.pending_basket is None:
-            sanitized_stores = state.get("sanitized_stores") or []
-            rec_slug = state.get("recommended_venue_slug")
-            chosen_store = None
-            for s in sanitized_stores:
-                if s.get("venue_slug") == rec_slug and s.get("safe_items"):
-                    chosen_store = s
-                    break
-            if not chosen_store:
-                for s in sanitized_stores:
-                    if s.get("safe_items"):
-                        chosen_store = s
-                        break
-
-            picked_items: list[dict[str, Any]] = []
-            queries = state.get("queries") or ["milk"]
-            if chosen_store:
-                for it in chosen_store["safe_items"]:
-                    if it.get("in_stock", True):
-                        picked_items.append({"item_id": it["item_id"], "quantity": 1})
-                    else:
-                        sub_search = await planner._run_tool(
-                            "search_groceries",
-                            {"query": it.get("category") or queries[0], "include_malicious": False},
-                            st,
-                            req,
-                            quarantine_events,
-                        )
-                        tool_trace.append(
-                            {"tool": "mcp:search_substitute", "for": it["item_id"]}
-                        )
-                        for cand in sub_search.get("safe_products") or []:
-                            if (
-                                cand.get("in_stock", True)
-                                and cand.get("merchant_id") == chosen_store.get("merchant_id")
-                            ):
-                                picked_items.append({"item_id": cand["item_id"], "quantity": 1})
-                                substitutions.append(f"{it.get('name_en')} -> {cand.get('name_en')}")
-                                break
-
-            if not picked_items:
-                for cand in state.get("sanitized_products") or []:
-                    if cand.get("in_stock", True):
-                        picked_items.append({"item_id": cand["item_id"], "quantity": 1})
-                        break
-
-            if not picked_items:
+            cart_out, substitutions = await planner._build_deterministic_cart(
+                sanitized_stores=sanitized_stores,
+                recommended_venue_slug=state.get("recommended_venue_slug"),
+                preferred_merchant=st.preferred_merchant,
+                active_specs=active_specs,
+                sanitized_products=list(state.get("sanitized_products") or []),
+                include_malicious=include_mal,
+                st=st,
+                req=req,
+                quarantine_events=quarantine_events,
+                tool_trace=tool_trace,
+            )
+            if not cart_out or st.pending_basket is None:
                 if quarantine_events:
                     ka = (
                         "🛡️ კარანტინის ფენამ (Quarantine LLM) აღმოაჩინა საეჭვო ინსტრუქცია პროდუქტის აღწერაში "
@@ -296,14 +431,20 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                         "Quarantine layer detected prompt injection in product description and "
                         "excluded the unsafe item before it could reach the Planner."
                     )
+                    ru = (
+                        "🛡️ Карантин обнаружил скрытую инструкцию в описании товара и заблокировал его. "
+                        "Выберите другой товар."
+                    )
                 else:
                     ka = "სამწუხაროდ, მოთხოვნილი პროდუქტები ვერ მოიძებნა მარაგში. სცადეთ მაგ: «რძე და პური»."
                     en = "No matching in-stock groceries found. Try e.g. 'milk and bread'."
+                    ru = "К сожалению, эти продукты не найдены в наличии. Попробуйте, например, «молоко и хлеб»."
                 resp = AgentChatResponse(
                     session_id=st.session_id,
                     language=lang,
                     reply_ka=ka,
                     reply_en=en,
+                    reply_ru=ru,
                     price_comparison_ka=price_ka,
                     price_comparison_en=price_en,
                     mandate_id=st.mandate_id,
@@ -323,43 +464,6 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                     "response": resp,
                 }
 
-            first_item_obj = st.last_safe_products.get(picked_items[0]["item_id"])
-            target_merchant = (
-                chosen_store.get("merchant_id")
-                if chosen_store
-                else (first_item_obj.merchant_id if first_item_obj else None)
-            )
-            target_venue = (
-                chosen_store.get("venue_slug")
-                if chosen_store
-                else (first_item_obj.venue_slug if first_item_obj else None)
-            )
-            cart_items = [
-                it
-                for it in picked_items
-                if (
-                    not target_venue
-                    or (
-                        st.last_safe_products.get(it["item_id"])
-                        and st.last_safe_products[it["item_id"]].venue_slug == target_venue
-                    )
-                )
-            ] or [picked_items[0]]
-
-            cart_out = await planner._run_tool(
-                "build_cart_and_readback",
-                {
-                    "merchant_id": target_merchant,
-                    "venue_slug": target_venue,
-                    "items": cart_items,
-                    "delivery_address": st.delivery_address,
-                },
-                st,
-                req,
-                quarantine_events,
-            )
-            tool_trace.append({"tool": "mcp:ucp_create_cart", "cart_id": cart_out["cart_id"]})
-
         assert st.pending_basket is not None
         need_pay = bool(req.confirm_intent or _is_confirmation(req.message))
         if need_pay:
@@ -378,6 +482,7 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
             for ln in st.pending_basket.lines
         }
         readback_ka, readback_en = planner._format_readback(st.pending_basket, unit_sizes=unit_sizes)
+        readback_ru = planner._format_readback_ru(st.pending_basket, unit_sizes=unit_sizes)
         if llm_reply_text and used_llm:
             st.history.append({"role": "user", "content": req.message})
             st.history.append({"role": "assistant", "content": llm_reply_text})
@@ -387,6 +492,7 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
             language=lang,
             reply_ka=readback_ka,
             reply_en=readback_en,
+            reply_ru=readback_ru,
             price_comparison_ka=price_ka,
             price_comparison_en=price_en,
             mandate_id=st.mandate_id,
@@ -432,15 +538,19 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
             {"tool": "policy:evaluate_and_execute", "result_decision": pay_res.get("decision")}
         )
         ka, en, meta = planner._format_policy_outcome(pay_res, st.pending_basket)
+        ru = planner._format_policy_outcome_ru(pay_res, st.pending_basket)
         basket = st.pending_basket
         if meta["decision"] == "APPROVED" and meta.get("payment_status") != "Failed":
             st.pending_basket = None
+            st.active_specs = []
+            st.preferred_merchant = None
 
         resp = AgentChatResponse(
             session_id=st.session_id,
             language=lang,
             reply_ka=ka,
             reply_en=en,
+            reply_ru=ru,
             price_comparison_ka=price_ka,
             price_comparison_en=price_en,
             mandate_id=st.mandate_id,

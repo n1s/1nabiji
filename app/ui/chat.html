@@ -396,9 +396,17 @@ function renderBasket(data) {
     return;
   }
   lastBasket = data.basket;
-  const linesHtml = data.basket.lines.map(l =>
-    `<li>${l.name_ka || l.name_en} × ${l.quantity} — <b>${l.line_total_gel.toFixed(2)} ₾</b></li>`
-  ).join("");
+  const cleanLabel = (txt) => String(txt || "")
+    .replace(/[\u200b-\u200d\ufeff]+/g, "")
+    .replace(/\b\d{8,14}\b\s*[\/|\-–—]?\s*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const linesHtml = data.basket.lines.map(l => {
+    const rawName = (lastReplyLang === "en" || lastReplyLang === "ru")
+      ? (l.name_en || l.name_ka)
+      : (l.name_ka || l.name_en);
+    return `<li>${cleanLabel(rawName)} × ${l.quantity} — <b>${l.line_total_gel.toFixed(2)} ₾</b></li>`;
+  }).join("");
   let statusHtml = "";
   if (data.policy_decision) {
     statusHtml = `<div style="margin-top:8px;">Policy: <b>${data.policy_decision}</b>`
@@ -424,7 +432,8 @@ function renderBasket(data) {
 
 async function sendMessage(confirmIntent) {
   const inp = document.getElementById("chatInput");
-  const msg = confirmIntent ? (lastReplyLang === "en" ? "yes" : "დიახ") : inp.value.trim();
+  const confirmWord = lastReplyLang === "en" ? "yes" : (lastReplyLang === "ru" ? "да" : "დიახ");
+  const msg = confirmIntent ? confirmWord : inp.value.trim();
   if (!msg) return;
   if (!confirmIntent) inp.value = "";
   appendMsg("user", msg);
@@ -446,7 +455,13 @@ async function sendMessage(confirmIntent) {
   });
   const data = await r.json();
   lastReplyLang = data.language || "ka";
-  const replyText = (lastReplyLang === "en" ? (data.reply_en || data.reply_ka) : (data.reply_ka || data.reply_en)) || "";
+  const replyText = (
+    lastReplyLang === "en"
+      ? (data.reply_en || data.reply_ka)
+      : lastReplyLang === "ru"
+        ? (data.reply_ru || data.reply_en || data.reply_ka)
+        : (data.reply_ka || data.reply_en)
+  ) || "";
   lastReplyText = replyText;
   const metaParts = [
     `model: ${data.model}`,

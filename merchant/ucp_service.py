@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from merchant.cache import GROCERY_SYNONYMS, JsonDiskCache, _tokenize
+from merchant.cache import GROCERY_SYNONYMS, JsonDiskCache, _term_matches, _tokenize
 from merchant.config import CANONICAL_MERCHANTS, resolve_canonical_merchant, settings
 from merchant.malicious import MALICIOUS_VENUE, build_malicious_items
 from merchant.models import (
@@ -85,28 +85,132 @@ def _sign_mandate(payload: dict[str, Any]) -> str:
     ).hexdigest()
 
 
-def _pick_best_candidate(query: str, candidates: list[ProductItem]) -> ProductItem:
-    """Pick cheapest item among the highest query-relevance tier (preserving modifiers like black/rye)."""
-    tokens = [t for t in _tokenize(query) if len(t) >= 2]
-    if len(tokens) <= 1:
-        return min(candidates, key=lambda x: x.price_tetri)
+_GLOBAL_NON_FOOD_KEYWORDS: tuple[str, ...] = (
+    "soap", "shampoo", "lotion", "shower", "deodorant", "toothpaste", "perfume",
+    "detergent", "bleach", "sponge", "napkin", "wipe", "wipes", "diaper", "cosmetic",
+    "aloe", "cat food", "dog food", "kitten", "puppy", "felix", "whiskas", "pedigree", "pet food",
+    "საპონ", "შამპუნ", "ლოსიონ", "დეოდორანტ", "სარეცხ", "საწმენდ", "საფენ", "ძაღლის", "კატის", "კნუტ", "ლეკვ",
+    "мыло", "шампунь", "котят", "щенк",
+)
 
-    token_groups: list[tuple[str, ...]] = []
-    for tok in tokens:
-        matched_group: tuple[str, ...] = (tok,)
-        for group in GROCERY_SYNONYMS:
-            if any(stem in tok or tok in stem for stem in group):
-                matched_group = tuple(dict.fromkeys([tok, *group]))
-                break
-        token_groups.append(matched_group)
+_FLAVOR_OR_NEGATED_KEYWORDS: tuple[str, ...] = (
+    "without sugar", "sugar free", "sugar-free", "no sugar", "zero sugar", "უშაქრო",
+    "taste", "flavor", "flavour", "broth", "bouillon", "seasoning",
+    "ბულიონ", "სანელებ", "არომატ", "გემო",
+)
 
-    def _rank_key(item: ProductItem) -> tuple[int, int, int]:
+_STAPLE_PENALTY_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "milk": (
+        "biscuit", "biscuits", "cookie", "chocolate", "candy", "wafer", "cake", "ice cream",
+        "bar", "sticks", "cream", "condensed", "powder", "formula", "coffee", "cocoa", "soap", "aloe", "bread",
+        "შოკოლად", "ბისკვიტ", "ორცხობ", "ნაყინ", "კრემ", "ჩხირ", "შესქელებ", "ტკბილ", "საპონ", "პური",
+        "шоколад", "печень", "бисквит", "конфет", "сгущ",
+    ),
+    "bread": (
+        "crumbs", "crispy", "crisp", "cracker", "rusk", "hamburger", "burger", "hot dog", "sticks",
+        "ხრაშუნ", "ორცხობ", "სუხარ", "ჰამბურგერ", "ბურგერ", "ჩხირ",
+        "сухар", "хлебц", "гамбургер",
+    ),
+    "water": (
+        "watermelon", "micellar", "coconut", "flavor", "flavoured", "lemonade", "tea", "juice",
+        "საზამთრო", "მიცელარ", "ქოქოს", "ლიმონათ",
+    ),
+    "eggs": (
+        "eggplant", "kinder", "chocolate", "noodle", "pasta", "mayonnaise",
+        "ბადრიჯ", "შოკოლად", "მაკარონ",
+    ),
+    "cheese": (
+        "cheesecake", "chips", "cracker", "sauce", "stick", "sticks", "snack", "popcorn",
+        "biscuit", "biscuits", "cookie", "crouton", "puff", "taste", "flavor", "glazed", "coconut",
+        "ჩიფს", "სოუს", "ჩხირ", "ორცხობ", "მოჭიქულ",
+    ),
+    "sugar": (
+        "energy drink", "soft drink", "soda", "cola", "chocolate", "candy", "yogurt",
+        "juice", "biscuit", "biscuits", "cookie", "gum", "without", "zero", "free", "drink",
+        "ენერგეტიკ", "ლიმონათ", "უშაქრო", "სასმელ",
+    ),
+    "salt": (
+        "salty", "salted", "caramel", "coffee", "stick", "sticks", "cracker", "chips", "biscuit",
+        "biscuits", "nuts", "peanut", "sunflower", "snack", "ჩხირ", "ჩიფს", "ორცხობ", "ყავა",
+    ),
+    "apple": (
+        "juice", "vinegar", "cider", "pie", "candy", "tea", "soft drink", "soda", "lemonade",
+        "mirinda", "fanta", "drink", "yogurt", "puree", "compote", "cookie", "biscuit", "jam",
+        "წვენ", "ძმარ", "ჩაი", "ლიმონათ", "სასმელ", "იოგურტ", "ორცხობ", "ჯემ",
+    ),
+    "chicken": (
+        "broth", "bouillon", "noodle", "vermicelli", "pasta", "soup", "chips", "flavor", "taste",
+        "seasoning", "cat", "dog", "ბულიონ", "სუპ", "სანელებ", "ჩიფს", "ვერმიშელ",
+    ),
+    "beef": (
+        "broth", "bouillon", "noodle", "vermicelli", "pasta", "soup", "chips", "flavor", "taste",
+        "seasoning", "cat", "dog", "ბულიონ", "სუპ", "სანელებ", "ჩიფს", "ვერმიშელ",
+    ),
+    "juice": (
+        "yogurt", "candy", "gum", "biscuit", "biscuits", "cookie", "იოგურტ",
+    ),
+}
+
+
+def _synonym_group_for_token(tok: str) -> tuple[str, ...]:
+    for group in GROCERY_SYNONYMS:
+        if any(_term_matches(stem, tok) or _term_matches(tok, stem) for stem in group):
+            return tuple(dict.fromkeys([tok, *group]))
+    return (tok,)
+
+
+def _pick_best_candidate(
+    query: str,
+    candidates: list[ProductItem],
+    *,
+    price_pref: str = "default",
+    excluded_modifiers: list[str] | None = None,
+) -> ProductItem:
+    """Pick cheapest or most-expensive item within the highest query-relevance & staple-match tier."""
+    q_low = (query or "").strip().lower()
+    tokens = [t for t in _tokenize(q_low) if len(t) >= 2]
+    token_groups = [_synonym_group_for_token(tok) for tok in tokens]
+    excl_groups = [_synonym_group_for_token(m.lower()) for m in (excluded_modifiers or []) if m]
+
+    # Check if user explicitly asked for non-food or broth/flavor words
+    apply_non_food_filter = not any(_term_matches(kw, q_low) for kw in _GLOBAL_NON_FOOD_KEYWORDS)
+    apply_flavor_filter = not any(_term_matches(kw, q_low) for kw in _FLAVOR_OR_NEGATED_KEYWORDS)
+
+    # Identify staple penalty list unless user explicitly asked for a snack/derivative word
+    active_penalties: tuple[str, ...] = ()
+    for staple, bad_words in _STAPLE_PENALTY_KEYWORDS.items():
+        if _term_matches(staple, q_low) and not any(_term_matches(bw, q_low) for bw in bad_words):
+            active_penalties = bad_words
+            break
+
+    want_expensive = price_pref == "most_expensive"
+
+    def _rank_key(item: ProductItem) -> tuple[int, int, int, int, int, int]:
         name_txt = f"{item.name.en or ''} {item.name.ka or ''}".lower()
         desc_txt = f"{item.description.en or ''} {item.description.ka or ''}".lower()
         all_txt = f"{name_txt} {desc_txt}"
-        name_hits = sum(1 for grp in token_groups if any(st in name_txt for st in grp))
-        any_hits = sum(1 for grp in token_groups if any(st in all_txt for st in grp))
-        return (-name_hits, -any_hits, item.price_tetri)
+
+        # 0 = clean (no excluded modifier), 1 = contains an excluded modifier
+        excl_hit = 1 if any(
+            any(_term_matches(st, name_txt) for st in grp) for grp in excl_groups
+        ) else 0
+
+        # 0 = food, 1 = soap / shampoo / detergent / cosmetic / pet food
+        non_food_hit = 1 if (
+            apply_non_food_filter and any(_term_matches(kw, name_txt) for kw in _GLOBAL_NON_FOOD_KEYWORDS)
+        ) else 0
+
+        # 0 = real staple, 1 = derivative snack / broth cube / "without sugar" drink / flavor-only item
+        snack_penalty = 1 if (
+            (active_penalties and any(_term_matches(bw, name_txt) for bw in active_penalties))
+            or (apply_flavor_filter and any(_term_matches(kw, name_txt) for kw in _FLAVOR_OR_NEGATED_KEYWORDS))
+        ) else 0
+
+        name_hits = sum(1 for grp in token_groups if any(_term_matches(st, name_txt) for st in grp))
+        any_hits = sum(1 for grp in token_groups if any(_term_matches(st, all_txt) for st in grp))
+
+        price_key = -item.price_tetri if want_expensive else item.price_tetri
+        return (excl_hit, non_food_hit, snack_penalty, -name_hits, -any_hits, price_key)
 
     return min(candidates, key=_rank_key)
 
@@ -224,23 +328,38 @@ class UCPService:
             covered_count = 0
             missing_queries: list[str] = []
 
-            for q, s_res in zip(req.queries, search_results):
+            for idx, (q, s_res) in enumerate(zip(req.queries, search_results)):
                 sources_used.add(s_res.data_source)
+                pref = (
+                    req.price_prefs[idx]
+                    if req.price_prefs and idx < len(req.price_prefs)
+                    else "default"
+                )
+                excl = (
+                    req.excluded_modifiers[idx]
+                    if req.excluded_modifiers and idx < len(req.excluded_modifiers)
+                    else None
+                )
                 candidates = [
                     it
                     for it in s_res.items
                     if it.merchant_id == m_id and it.venue_slug == venue_slug
                 ]
-                if not candidates:
+                if not candidates or (pref == "most_expensive" and len(candidates) < 4):
                     # Query this specific branch's in-venue assortment directly
                     menu_res = await self.wolt.get_venue_menu(
-                        venue_slug, query=q, limit=10, force_offline=force_offline
+                        venue_slug, query=q, limit=25, force_offline=force_offline
                     )
                     sources_used.add(menu_res.data_source)
-                    candidates = menu_res.items
+                    by_id = {it.item_id: it for it in candidates}
+                    for it in menu_res.items:
+                        by_id.setdefault(it.item_id, it)
+                    candidates = list(by_id.values())
 
                 if candidates:
-                    best_item = _pick_best_candidate(q, candidates)
+                    best_item = _pick_best_candidate(
+                        q, candidates, price_pref=pref, excluded_modifiers=excl
+                    )
                     venue_name = best_item.venue_name
                     lines.append(
                         MatchedStoreLine(
@@ -281,8 +400,13 @@ class UCPService:
                 )
             )
 
-        # Sort by highest coverage first, then lowest total price
-        store_entries.sort(key=lambda s: (-s.covered_count, s.total_tetri))
+        # Sort by highest coverage first; if user wanted ALL items most_expensive, prefer highest total, else lowest total
+        all_expensive = bool(req.price_prefs) and len(req.price_prefs) == len(req.queries) and all(
+            p == "most_expensive" for p in req.price_prefs
+        )
+        store_entries.sort(
+            key=lambda s: (-s.covered_count, -s.total_tetri if all_expensive else s.total_tetri)
+        )
 
         rec = store_entries[0] if store_entries and store_entries[0].covered_count > 0 else None
         savings = 0.0

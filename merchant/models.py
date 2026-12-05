@@ -115,6 +115,14 @@ class VenueMenuResponse(BaseModel):
 
 class CompareStoresRequest(BaseModel):
     queries: list[str] = Field(..., min_length=1, description="List of product queries")
+    price_prefs: list[str] | None = Field(
+        default=None,
+        description="Optional per-query price preference: 'cheapest' | 'most_expensive' | 'default'",
+    )
+    excluded_modifiers: list[list[str]] | None = Field(
+        default=None,
+        description="Optional per-query excluded modifier tokens (e.g. [['black']] when user asked 'white bread, not black')",
+    )
     merchants: list[str] | None = Field(
         default=None,
         description="Optional list of canonical merchant_ids e.g. ['carrefour_ge','goodwill_ge','agrohub_ge']",
