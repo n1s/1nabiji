@@ -29,7 +29,7 @@ touching a shared path.** Summary:
 
 ## 2. Current Architecture & Implementation Status
 
-### Implemented & Verified (`33/33` pytest passing, `9/9` Red-Team)
+### Implemented & Verified (`94/94` pytest passing)
 
 | Service / Module | Directory | Port / Route | UI | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
@@ -78,7 +78,7 @@ All core & Solana stages (Stages 1–11) implemented and verified.
 
 Run from `D:\PycharmProject\DuckTape` with `(.venv)` activated:
 
-### Run Full Test Suite (`33/33` passing — Unit Contracts + `9/9` Red-Team + Microservices + Stage 5 + Solana Stages 9–11)
+### Run Full Test Suite (`94/94` passing — Unit Contracts + Red-Team + Microservices + Stage 5 + Solana Stages 9–11 + client GUI + security)
 ```powershell
 python -m pytest merchant/tests guard/tests payment/tests tests -v
 ```
