@@ -67,6 +67,12 @@ def create_monolith_app() -> FastAPI:
         ),
         version="1.1.0",
     )
+    # Public-deployment guard: optional basic auth + per-IP rate limit.
+    # Exempts /health and the Telegram callback paths (see security.py).
+    from app.security import install as install_access_guard
+
+    install_access_guard(monolith)
+
     monolith.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
