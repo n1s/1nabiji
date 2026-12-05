@@ -1,17 +1,16 @@
-# AGENTS.md — Zari-Shopi / ZariCart AI Agent Guide
+# AGENTS.md — 1nabiji / ZariCart AI Agent Guide
 
-> **Operational guide for AI coding agents and engineers continuing development on Zari-Shopi (ZariCart).**
-> Every file path, command, port, and test count below is verified against the current repository state.
+> **Operational guide for AI coding agents and engineers working on `1nabiji` (`ZariCart`).**
+> Authoritative specs: [`PRD.md`](PRD.md) (module contracts, hard constraints, §5 acceptance criteria) and [`README.md`](README.md) (architecture & demo scenarios). Every file path, command, port, and test count below is verified against the current repository state.
 
 ---
 
 ## 1. Project Overview
 
-**ZariCart** is a zero-trust autonomous grocery ordering, family remittance, and defect-refund platform built for the **GAIA National AI Hackathon 2026 (+ Solana Track)** in Georgia:
-- An adult child abroad configures spending policy (**AP2 Mandate**) for an elderly parent in Tbilisi.
-- The parent shops via voice/UI across Tbilisi supermarkets (**Wolt**, **2Nabiji**, Carrefour, Goodwill, Agrohub).
-- An independent **Guard** firewall validates every cart against deterministic policies, Ed25519 signatures, live NBG FX rates, and an OpenAI-SDK prompt-injection inspector before issuing single-use cryptographic tokens (`PaymentToken`, `RefundToken`).
-- **Payment** executes settled GEL transactions via **Live Georgian Flitt Gateway** (`pay.flitt.com`) + **TBC Developer Portal** (or **Solana Devnet x402** in Stage 7).
+**1nabiji / ZariCart** is a mandate-guarded Georgian grocery ordering, family remittance, and defect-refund platform built for the **GAIA National AI Hackathon 2026 (+ Solana Track)**:
+- An elderly parent in Tbilisi shops in Georgian (or Russian/English) via voice/chat across local catalogs (**Wolt** + **2Nabiji** `1,444+` items, Carrefour, Goodwill, Agrohub).
+- The shopping agent **cannot pay** and **never imports or calls `payment`**. It submits intents to an independent **Policy / Guard** layer (`policy.evaluate_and_execute`), which enforces family-signed **AP2 Mandates** (Ed25519), live NBG GEL/USD FX, canonical Merchant cart verification (`cart_hash`), Dual-LLM Quarantine + Guard LLM prompt-injection firewall, HITL family approval (`/approve`), and blast-radius refund limits.
+- **Payment** executes settled GEL transactions via **Live Georgian Flitt Gateway** (`pay.flitt.com`, sandbox merchant `1549901` / `test`) + **TBC Developer Portal** (`TBC OAuth` + commercial FX), with Solana Devnet x402 planned in Stage 7.
 
 ---
 
@@ -21,7 +20,7 @@
 
 | Service / Module | Directory | Port / Route | UI | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **Unified Monolith** | `app/` | `8000` (single process) | `/`, `/chat`, `/approve` | Modular monolith (`app/main.py`) bridging Store, Policy (`evaluate_and_execute`), Payment, Stage 5 Agent, and unified Parent (`/chat`) + Family (`/approve`) UIs. |
+| **Unified Monolith** | `app/` | `8000` (single process) | `/`, `/chat`, `/approve` | Modular monolith (`app/main.py`) bridging Store, Policy (`evaluate_and_execute`), Payment, Stage 5 Agent, shared [`app/contracts/schemas.py`](app/contracts/schemas.py), and Parent (`/chat`) + Family (`/approve`) UIs. |
 | **Merchant (MCP + UCP)** | `merchant/` | `8003` (or `/wolt`, `/ucp`, `/mcp`) | `/ui` (`/store/ui`) | Live Wolt Tbilisi search + local `cache.json` fallback + merged 2Nabiji catalog (`1,444+` items), `{en, ka}` translations, UCP compare/cart/checkout/delivery, MCP JSON-RPC 2.0, malicious promo trap store. |
 | **Agent Guard (Firewall)** | `guard/` | `8004` (or `/guard`, `/policy`) | `/ui` (`/policy/ui`) | Independent security boundary: Ed25519 AP2 Mandates, `VoiceIntentProof`, authoritative Merchant cart re-verification (`cart_hash`), live NBG GEL/USD FX (`300s` TTL), OpenAI-SDK Guard LLM + deterministic regex floor, HITL gate (`> 40 GEL`), refund blast-radius (`<= 25 GEL`), append-only SHA-256 hash-chain audit DB. |
 | **Payment Rail 1 (Flitt + TBC)** | `payment/` | `8005` (or `/payment`) | `/ui` (`/payment/ui`) | Zero-bypass token enforcement (`HTTP 403` without valid Guard Ed25519 token), `idempotency_key` anti-double-charge, **live Flitt GEL Gateway** (`recurring` `rectoken`, hosted `checkout_url`, `status/order_id`, partial/full `reverse/order_id`), live TBC OAuth + commercial FX, bank rejection recovery (`/payment/recover/{pay_id}`), Merchant UCP checkout sync. |
@@ -80,9 +79,11 @@
 
 Run from `D:\PycharmProject\DuckTape` with `(.venv)` activated:
 
-### Run Full Test Suite (all 21 tests)
+### Run Full Test Suite (all 21 tests — covers PRD §5 acceptance criteria + red-team suite)
 ```powershell
 python -m pytest merchant/tests guard/tests payment/tests tests -v
+# or with uv:
+uv run pytest merchant/tests guard/tests payment/tests tests -v
 ```
 - Note: Unit tests mock/isolate external APIs (Groq, NBG, Wolt, Flitt) via `monkeypatch` and `httpx.ASGITransport` so pytest runs reliably offline in ~6 seconds.
 - Live Groq + Guard E2E smoke test: `python -m guard.smoke_test_live`
@@ -90,6 +91,7 @@ python -m pytest merchant/tests guard/tests payment/tests tests -v
 ### Launch Unified Modular Monolith (Recommended Single Command)
 ```powershell
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+# or: uv run uvicorn app.main:app --reload --port 8000
 ```
 - Parent Shopping + Vision Refund UI: `http://127.0.0.1:8000/chat`
 - Family HITL Approval + Mandates + Audit UI: `http://127.0.0.1:8000/approve`
