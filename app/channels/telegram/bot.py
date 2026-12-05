@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qsl
+
+from dotenv import load_dotenv
+from fastapi import HTTPException
+from pydantic import BaseModel
+
+ROOT_DIR = Path(__file__).resolve().parents[3]
+load_dotenv(ROOT_DIR / ".env", override=False)
+
+CHANNEL_DIR = Path(__file__).resolve().parent
+STATIC_INDEX = CHANNEL_DIR / "static" / "index.html"
+TUNNEL_URL_PATTERN = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+logger = logging.getLogger("zaricart.telegram")
+
+RUNTIME_WEBAPP_URL: str = ""
+_BOT_INSTANCE: Any = None
+
+
+def get_bot_token() -> str:
+    return os.getenv("BOT_TOKEN", "").strip()
+
+
+def get_family_chat_id() -> str:
+    return os.getenv("TELEGRAM_FAMILY_CHAT_ID", "").strip()
+
+
+def get_webapp_url() -> str:
+    return os.getenv("WEBAPP_URL", "").strip() or RUNTIME_WEBAPP_URL
+
+
+def get_bot():
+    global _BOT_INSTANCE
+    token = get_bot_token()
+    if not token:
+        return None
+    if _BOT_INSTANCE is None:
+        from aiogram import Bot
+        from aiogram.client.default import DefaultBotProperties
+        from aiogram.enums import ParseMode
+
+        _BOT_INSTANCE = Bot(
+            token=token,
+            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        )
+    return _BOT_INSTANCE
+
+
+def find_cloudflared() -> str | None:
+    local_bin = CHANNEL_DIR / "cloudflared.exe"
+    if local_bin.exists():
+        return str(local_bin)
+    return shutil.which("cloudflared")
+
+
+def verify_telegram_init_data(init_data: str, bot_token: str) -> dict[str, Any] | None:
+    """Validate Telegram Mini App initData via HMAC-SHA256."""
+    if not init_data or not bot_token:
+        return None
+
+    parsed: dict[str, Any] = dict(parse_qsl(init_data, keep_blank_values=True))
+    received_hash = parsed.pop("hash", None)
+    if not received_hash:
+        return None
+
+    data_check_string = "\n".join(
+        f"{k}={v}" for k, v in sorted(parsed.items(), key=lambda item: item[0])
+    )
+    secret_key = hmac.new(
+        b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256
+    ).digest()
+    calculated_hash = hmac.new(
+        secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(calculated_hash, received_hash):
+        return None
+
+    if "user" in parsed:
+        try:
+            parsed["user"] = json.loads(parsed["user"])
+        except json.JSONDecodeError:
+            return None
+
+    return parsed
+
+
+class VerifyBiometricRequest(BaseModel):
+    initData: str = ""
+    verified: bool
+    biometricType: str = "unknown"
+    detail: str = ""
+    hitlId: str = ""
+
+
+async def handle_biometric_verify(
+    payload: VerifyBiometricRequest,
+    *,
+    bot_token_override: str | None = None,
+) -> dict[str, Any]:
+    token = bot_token_override if bot_token_override is not None else get_bot_token()
+    validated: dict[str, Any] | None = None
+    if payload.initData:
+        if not token:
+            raise HTTPException(
+                status_code=503,
+                detail="BOT_TOKEN not configured to verify Telegram initData",
+            )
+        validated = verify_telegram_init_data(payload.initData, token)
+        if validated is None:
+            raise HTTPException(
+                status_code=403, detail="Invalid Telegram initData signature"
+            )
+
+    status = "confirmed" if payload.verified else "denied"
+    user_id = None
+    if validated and isinstance(validated.get("user"), dict):
+        user_id = validated["user"].get("id")
+
+    policy_decision: str | None = None
+    payment_status: str | None = None
+    pay_id: str | None = None
+
+    # Bridge Telegram Biometry directly to Policy Orchestrator when hitlId is present
+    if payload.hitlId:
+        from app.policy.orchestrator import PolicyHITLApproveRequest, orchestrator
+
+        res = await orchestrator.approve_hitl_and_execute(
+            payload.hitlId,
+            PolicyHITLApproveRequest(
+                approve=payload.verified,
+                decided_by=f"telegram:{user_id or 'family'}",
+                note=f"Telegram {payload.biometricType} check",
+                biometric_verified=payload.verified,
+            ),
+        )
+        policy_decision = res.get("decision")
+        pay = res.get("payment") or {}
+        payment_status = pay.get("status")
+        pay_id = pay.get("pay_id")
+
+    bot = get_bot()
+    if bot and user_id:
+        if payload.verified:
+            extra = (
+                f"\nЗаказ <code>{payload.hitlId}</code>: {policy_decision} ({payment_status or 'ok'})"
+                if payload.hitlId
+                else ""
+            )
+            text = (
+                "✅ <b>ПОДТВЕРЖДЁН</b>\n"
+                f"Биометрия успешно подтверждена ({payload.biometricType}).{extra}"
+            )
+        else:
+            reason = payload.detail or "Биометрическая проверка не пройдена."
+            text = f"❌ <b>НЕ ПОДТВЕРЖДЁН</b>\n{reason}"
+        try:
+            await bot.send_message(chat_id=user_id, text=text)
+        except Exception as exc:
+            logger.warning("Failed to notify Telegram user %s: %s", user_id, exc)
+
+    return {
+        "ok": True,
+        "verified": payload.verified,
+        "status": status,
+        "hitl_id": payload.hitlId or None,
+        "policy_decision": policy_decision,
+        "payment_status": payment_status,
+        "pay_id": pay_id,
+    }
+
+
+async def notify_hitl_pending(hitl_id: str, total_gel: float, reason: str) -> None:
+    """Send family Telegram notification with BiometricManager Mini App button when HITL triggers."""
+    bot = get_bot()
+    chat_id = get_family_chat_id()
+    if not bot or not chat_id:
+        return
+
+    webapp_url = get_webapp_url()
+    text = (
+        f"🟡 <b>1nabiji — Требуется подтверждение семьи</b>\n"
+        f"Запрос: <code>{hitl_id}</code>\n"
+        f"Сумма: <b>{total_gel:.2f} ₾</b>\n"
+        f"Причина: {reason}"
+    )
+    reply_markup = None
+    if webapp_url.startswith("https://"):
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+
+        sep = "&" if "?" in webapp_url else "?"
+        deep_url = f"{webapp_url}{sep}hitl_id={hitl_id}&amount={total_gel:.2f}"
+        reply_markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text=f"👆 Одобрить биометрией ({total_gel:.2f} ₾)",
+                        web_app=WebAppInfo(url=deep_url),
+                    )
+                ]
+            ]
+        )
+    try:
+        await bot.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+    except Exception as exc:
+        logger.warning("Failed to push Telegram HITL notification: %s", exc)
