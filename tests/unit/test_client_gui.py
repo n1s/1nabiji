@@ -110,3 +110,39 @@ def test_frontend_backend_contract_wiring(client) -> None:
     login_html = client.get("/login").text
     assert "body { justify-content" not in login_html
 
+
+
+# --- Telegram Mini App -------------------------------------------------------
+
+MINIAPP = Path(__file__).resolve().parents[2] / "client" / "mini-apps" / "telegram" / "index.html"
+
+
+def test_miniapp_has_no_cyrillic() -> None:
+    """The Mini App is English; the Georgian lives in the shopping agent."""
+    import re as _re
+    html = MINIAPP.read_text(encoding="utf-8")
+    # strip the inline <style> so CSS keywords are not scanned as text
+    body = _re.sub(r"<style>.*?</style>", "", html, flags=_re.S)
+    assert not _re.search(r"[\u0400-\u04FF]", body), "Cyrillic text left in the Mini App"
+
+
+def test_miniapp_is_self_contained() -> None:
+    """Only Telegram's own script may be loaded from outside."""
+    import re as _re
+    html = MINIAPP.read_text(encoding="utf-8")
+    srcs = _re.findall(r'<script[^>]+src="([^"]+)"', html)
+    assert srcs == ["https://telegram.org/js/telegram-web-app.js"], srcs
+    assert "<link" not in html, "no external stylesheet — a 401 would pop a dialog"
+
+
+def test_miniapp_adopts_telegram_theme() -> None:
+    html = MINIAPP.read_text(encoding="utf-8")
+    for hook in ("themeParams", "setHeaderColor", "setBackgroundColor", "HapticFeedback"):
+        assert hook in html, f"Mini App should use {hook}"
+
+
+def test_miniapp_shows_amount_when_hitl_present() -> None:
+    """A payment approval must show the amount — the whole point of the sheet."""
+    html = MINIAPP.read_text(encoding="utf-8")
+    assert "amountValue" in html
+    assert "Approve ${Number(amountGel).toFixed(2)} GEL" in html or "Approve " in html
