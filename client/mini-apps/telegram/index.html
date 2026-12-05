@@ -278,10 +278,9 @@
       "This order is above the automatic limit. Confirm with your fingerprint or face ID.";
     verifyLabel.textContent = amountGel ? `Approve ${Number(amountGel).toFixed(2)} GEL` : "Approve";
   } else {
-    // No order context: this is the device/credential check screen.
-    amountValue.textContent = "—";
-    document.querySelector(".amount-label").textContent = "Biometric check";
-    orderRef.textContent = "";
+    // No order context: this is the device/credential check screen, so there is
+    // no amount to show. A dash beside "GEL" reads as a bug.
+    amountBlock.classList.add("hidden");
     verifyLabel.textContent = "Check biometrics";
   }
 
