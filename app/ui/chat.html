@@ -465,7 +465,6 @@ async function sendMessage(confirmIntent) {
   ) || "";
   lastReplyText = replyText;
   const metaParts = [
-    `model: ${data.model}`,
     data.policy_decision ? `policy: ${data.policy_decision}` : null,
     data.payment_rail ? `rail: ${data.payment_rail}` : null,
     data.solana_explorer_url ? `<a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Explorer ↗</a>` : null,
@@ -512,7 +511,6 @@ async function restoreSessionHistory() {
         const role = m.role === "user" ? "user" : "agent";
         const metaParts = role === "agent"
           ? [
-              m.model ? `model: ${m.model}` : null,
               m.latency_ms ? `${m.latency_ms}ms` : null,
               m.policy_decision ? `policy: ${m.policy_decision}` : null,
             ].filter(Boolean).join(" • ")

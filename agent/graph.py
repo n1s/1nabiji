@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -366,7 +367,7 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                         f"{json.dumps(sanitized_context, ensure_ascii=False)}"
                     )
                 )
-                messages: list[dict[str, Any]] = [
+                base_messages: list[dict[str, Any]] = [
                     {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
                     *st.history[-16:],
                     {
@@ -374,74 +375,120 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                         "content": f"User ({lang}): {req.message}\n{ctx_label}",
                     },
                 ]
-                async with planner._build_client() as client:
-                    for _step in range(5):
-                        resp = await client.chat.completions.create(
-                            model=planner.model,
-                            temperature=0.0,
-                            tools=planner_tools_no_pay,
-                            tool_choice="auto",
-                            messages=messages,
-                        )
-                        msg = resp.choices[0].message
-                        used_llm = True
-                        used_model = planner.model
-                        t_calls = getattr(msg, "tool_calls", None) or []
-                        if not t_calls:
-                            llm_reply_text = (msg.content or "").strip()
-                            break
-                        messages.append(
-                            {
-                                "role": "assistant",
-                                "content": msg.content or "",
-                                "tool_calls": [
-                                    {
-                                        "id": tc.id,
-                                        "type": "function",
-                                        "function": {
-                                            "name": tc.function.name,
-                                            "arguments": tc.function.arguments,
-                                        },
-                                    }
-                                    for tc in t_calls
-                                ],
-                            }
-                        )
-                        for tc in t_calls:
-                            t_name = tc.function.name
-                            try:
-                                t_args = json.loads(tc.function.arguments or "{}")
-                            except json.JSONDecodeError:
-                                t_args = {}
-                            if t_name == "submit_payment_intent":
-                                t_out = {
-                                    "deferred": "LangGraph policy_submit node executes payment intents after cart verification."
-                                }
-                            else:
-                                t_out = await planner._run_tool(
-                                    t_name, t_args, st, req, quarantine_events
+                prev_basket_snapshot = st.pending_basket
+                max_attempts = 3
+                for attempt in range(max_attempts):
+                    messages = list(base_messages)
+                    attempt_trace: list[dict[str, Any]] = []
+                    attempt_q_events: list[dict[str, Any]] = []
+                    attempt_touched = False
+                    attempt_reply = ""
+                    attempt_used_llm = False
+                    attempt_used_model = "deterministic-planner"
+                    attempt_price_ka = price_ka
+                    attempt_price_en = price_en
+                    try:
+                        async with planner._build_client() as client:
+                            for _step in range(5):
+                                resp = await client.chat.completions.create(
+                                    model=planner.model,
+                                    temperature=0.0,
+                                    tools=planner_tools_no_pay,
+                                    tool_choice="auto",
+                                    messages=messages,
                                 )
-                                if t_name in ("build_cart_and_readback", "clear_cart") and not t_out.get("error"):
-                                    llm_touched_cart = True
-                                elif t_name == "compare_store_baskets" and isinstance(t_out, dict):
-                                    if t_out.get("summary_ka"):
-                                        price_ka = str(t_out["summary_ka"])
-                                        st.last_price_comparison_ka = price_ka
-                                    if t_out.get("summary_en"):
-                                        price_en = str(t_out["summary_en"])
-                                        st.last_price_comparison_en = price_en
-                            tool_trace.append({"tool": t_name, "args": t_args})
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tc.id,
-                                    "content": json.dumps(t_out, ensure_ascii=False),
-                                }
-                            )
+                                msg = resp.choices[0].message
+                                attempt_used_llm = True
+                                attempt_used_model = planner.model
+                                t_calls = getattr(msg, "tool_calls", None) or []
+                                if not t_calls:
+                                    attempt_reply = (msg.content or "").strip()
+                                    break
+                                messages.append(
+                                    {
+                                        "role": "assistant",
+                                        "content": msg.content or "",
+                                        "tool_calls": [
+                                            {
+                                                "id": tc.id,
+                                                "type": "function",
+                                                "function": {
+                                                    "name": tc.function.name,
+                                                    "arguments": tc.function.arguments,
+                                                },
+                                            }
+                                            for tc in t_calls
+                                        ],
+                                    }
+                                )
+                                for tc in t_calls:
+                                    t_name = tc.function.name
+                                    try:
+                                        t_args = json.loads(tc.function.arguments or "{}")
+                                    except json.JSONDecodeError:
+                                        t_args = {}
+                                    if t_name == "submit_payment_intent":
+                                        t_out = {
+                                            "deferred": "LangGraph policy_submit node executes payment intents after cart verification."
+                                        }
+                                    else:
+                                        t_out = await planner._run_tool(
+                                            t_name, t_args, st, req, attempt_q_events
+                                        )
+                                        if t_name in ("build_cart_and_readback", "clear_cart") and not t_out.get("error"):
+                                            attempt_touched = True
+                                        elif t_name == "compare_store_baskets" and isinstance(t_out, dict):
+                                            if t_out.get("summary_ka"):
+                                                attempt_price_ka = str(t_out["summary_ka"])
+                                                st.last_price_comparison_ka = attempt_price_ka
+                                            if t_out.get("summary_en"):
+                                                attempt_price_en = str(t_out["summary_en"])
+                                                st.last_price_comparison_en = attempt_price_en
+                                    attempt_trace.append({"tool": t_name, "args": t_args})
+                                    messages.append(
+                                        {
+                                            "role": "tool",
+                                            "tool_call_id": tc.id,
+                                            "content": json.dumps(t_out, ensure_ascii=False),
+                                        }
+                                    )
+                        attempt_ok = (
+                            attempt_used_llm and (attempt_touched or bool(attempt_reply))
+                            if turn_action == "llm_direct"
+                            else attempt_used_llm
+                        )
+                        if attempt_ok:
+                            used_llm = attempt_used_llm
+                            used_model = attempt_used_model
+                            llm_reply_text = attempt_reply
+                            llm_touched_cart = attempt_touched
+                            price_ka = attempt_price_ka
+                            price_en = attempt_price_en
+                            tool_trace.extend(attempt_trace)
+                            quarantine_events.extend(attempt_q_events)
+                            break
+                        logger.warning(
+                            "Planner LLM attempt %d/%d produced incomplete result (touched=%s, empty_reply=%s); retrying",
+                            attempt + 1,
+                            max_attempts,
+                            attempt_touched,
+                            not bool(attempt_reply),
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Planner LLM attempt %d/%d failed (%s); %s",
+                            attempt + 1,
+                            max_attempts,
+                            exc,
+                            "retrying" if attempt + 1 < max_attempts else "falling back",
+                        )
+                    st.pending_basket = prev_basket_snapshot
+                    if attempt + 1 < max_attempts:
+                        await asyncio.sleep(0.25)
             except Exception as exc:
                 used_llm = False
                 used_model = "deterministic-planner"
-                logger.warning("Planner LLM node failed (%s); using deterministic selection", exc)
+                logger.warning("Planner LLM setup failed (%s); using deterministic selection", exc)
 
         if turn_action == "llm_direct":
             if used_llm and (llm_touched_cart and st.pending_basket is None):
