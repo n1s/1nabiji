@@ -85,12 +85,30 @@ class PaymentDelegateKeyStore:
 
 
 class EscrowMultisigKeyStore:
-    """Prepared key isolation for Stage 11 (2-of-3 SPL Multisig Escrow: Guard + Merchant + Child)."""
+    """Stage 10/11 Escrow Keystore: Native 2-of-3 SPL Multisig (Child + Guard + Merchant)."""
 
     def __init__(self, escrow_keys_dir: Path) -> None:
         self.escrow_keys_dir = escrow_keys_dir
         self.guard_keypair = load_or_create_keypair(escrow_keys_dir / "guard_signer.json")
         self.merchant_keypair = load_or_create_keypair(escrow_keys_dir / "merchant_signer.json")
+        self.escrow_vault_keypair = load_or_create_keypair(escrow_keys_dir / "escrow_vault.json")
+        self.multisig_keypair = load_or_create_keypair(escrow_keys_dir / "escrow_multisig.json")
+
+    @property
+    def escrow_owner_pubkey(self) -> Pubkey:
+        return self.multisig_keypair.pubkey()
+
+    @property
+    def escrow_owner_address(self) -> str:
+        return str(self.multisig_keypair.pubkey())
+
+    @property
+    def multisig_pubkey(self) -> Pubkey:
+        return self.multisig_keypair.pubkey()
+
+    @property
+    def multisig_address(self) -> str:
+        return str(self.multisig_keypair.pubkey())
 
     def signer_pubkeys(self, child_owner_pubkey: Pubkey) -> list[Pubkey]:
         return [child_owner_pubkey, self.guard_keypair.pubkey(), self.merchant_keypair.pubkey()]
@@ -100,6 +118,8 @@ class EscrowMultisigKeyStore:
             "child_signer": child_owner_address,
             "guard_signer": str(self.guard_keypair.pubkey()),
             "merchant_signer": str(self.merchant_keypair.pubkey()),
+            "escrow_multisig": self.multisig_address,
+            "escrow_vault": str(self.escrow_vault_keypair.pubkey()),
         }
 
 

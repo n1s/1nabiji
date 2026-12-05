@@ -13,6 +13,7 @@ from agent.models import (
     AgentChatRequest,
     AgentChatResponse,
     AgentLLMConfigRequest,
+    SessionHistoryResponse,
     TranscribeResponse,
     VisionDefectRequest,
     VisionRefundResponse,
@@ -99,18 +100,57 @@ async def agent_chat(req: AgentChatRequest) -> AgentChatResponse:
 
 @router.get("/agent/sessions/{session_id}")
 async def agent_get_session(session_id: str) -> dict[str, Any]:
-    st = planner.sessions.get(session_id)
+    st = planner.sessions.get(session_id) or planner._hydrate_session_from_db(session_id)
     if not st:
         return {"session_id": session_id, "exists": False}
+    hist = planner.db.get_session_history(session_id, limit=1)
     return {
         "session_id": st.session_id,
         "exists": True,
+        "channel": st.channel,
+        "caller_phone": st.caller_phone,
+        "user_id": st.user_id,
+        "language": st.language,
         "mandate_id": st.mandate_id,
         "delivery_address": st.delivery_address,
+        "preferred_merchant": st.preferred_merchant,
         "pending_basket": st.pending_basket.model_dump() if st.pending_basket else None,
         "last_order_id": st.last_order_id,
         "safe_products_cached": len(st.last_safe_products),
+        "message_count": hist.session.message_count if hist.session else 0,
+        "updated_at": hist.session.updated_at if hist.session else None,
     }
+
+
+@router.get("/agent/history")
+async def agent_list_history(
+    limit: int = 30,
+    offset: int = 0,
+    channel: str | None = None,
+    caller_phone: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    sessions = planner.db.list_sessions(
+        limit=limit,
+        offset=offset,
+        channel=channel,
+        caller_phone=caller_phone,
+        user_id=user_id,
+    )
+    return {"sessions": [s.model_dump() for s in sessions]}
+
+
+@router.get("/agent/history/{session_id}", response_model=SessionHistoryResponse)
+async def agent_get_session_history(
+    session_id: str, limit: int = 200
+) -> SessionHistoryResponse:
+    return planner.db.get_session_history(session_id, limit=limit)
+
+
+@router.post("/agent/history/{session_id}/end")
+async def agent_end_session(session_id: str) -> dict[str, Any]:
+    planner.db.end_session(session_id)
+    return {"ok": True, "session_id": session_id, "ended": True}
 
 
 @router.post("/agent/stt", response_model=TranscribeResponse)

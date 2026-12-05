@@ -173,7 +173,7 @@
 
   <div class="card">
     <div class="row" style="justify-content:space-between;">
-      <h2>2. Solana Wallet (Daughter US USDC → Parent GEL)</h2>
+      <h2>2. Solana Wallet &amp; 2-of-3 Multisig Escrow</h2>
       <span id="solFreezeBadge" class="badge warn">Checking...</span>
     </div>
     <div class="row" style="background:#0c1224;border:1px solid var(--border);border-radius:10px;padding:12px;justify-content:space-between;">
@@ -183,8 +183,9 @@
         <div class="sub" id="solFxLine">NBG FX: — • SOL gas: —</div>
       </div>
       <div style="text-align:right;">
-        <div class="sub">SPL Delegate Allowance</div>
-        <div style="font-size:18px;font-weight:700;color:var(--accent);"><span id="solAllowUsdc">0.00</span> USDC</div>
+        <div class="sub">SPL Delegate Allowance • 2-of-3 Escrow Vault</div>
+        <div style="font-size:18px;font-weight:700;color:var(--accent);"><span id="solAllowUsdc">0.00</span> USDC <span class="sub">• Escrow: <b id="solEscrowUsdc" style="color:#fde68a;">0.00</b> USDC</span></div>
+        <div class="sub" id="solMultisigLine">Multisig: checking... • Merchant: <b id="solMerchUsdc" style="color:#86efac;">0.00</b> USDC</div>
         <div class="sub" id="solKeyIso">Owner key isolated: checking...</div>
       </div>
     </div>
@@ -195,6 +196,12 @@
         <button class="green" onclick="solApprove()">✍️ Sign SPL Approve</button>
       </div>
       <button class="red" onclick="solRevoke()">🛑 Emergency Freeze (SPL Revoke)</button>
+    </div>
+    <div class="row">
+      <button class="ghost" onclick="solInitMultisig()">🔐 Init 2-of-3 Multisig</button>
+      <input id="solEscrowAmt" type="number" step="0.1" min="0.01" value="1.0" style="width:88px;" title="USDC amount for 2-of-3 settlement/dispute" />
+      <button class="green" onclick="solMultisigRelease()">✅ 2-of-3 Release (Guard+Merchant)</button>
+      <button class="ghost" onclick="solMultisigRefund()">⚖️ 2-of-3 Dispute Refund (Child+Guard)</button>
     </div>
     <div id="solLinks" class="sub">Explorer links will appear after on-chain action.</div>
     <pre id="solOut">{}</pre>
@@ -215,14 +222,40 @@
 
   <div class="card full">
     <h2>4. Immutable Append-Only Audit Log &amp; Payment History</h2>
-    <div class="row">
-      <div style="flex:1;">
+    <div class="row" style="align-items:flex-start;">
+      <div style="flex:1;min-width:340px;">
         <div class="sub" style="margin-bottom:4px;">Guard SHA-256 Hash-Chain Audit Log</div>
+        <div id="auditSolLinks" class="sub" style="margin-bottom:6px;"></div>
         <pre id="auditOut">{}</pre>
       </div>
-      <div style="flex:1;">
-        <div class="sub" style="margin-bottom:4px;">Settled Payments &amp; Refunds (Live Flitt + TBC)</div>
+      <div style="flex:1;min-width:340px;">
+        <div class="sub" style="margin-bottom:4px;">Settled Payments &amp; Refunds (Solana x402 + Live Flitt + TBC)</div>
+        <div id="paySolSummary" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
         <pre id="payOut">{}</pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="card full">
+    <div class="row" style="justify-content:space-between;">
+      <h2>5. Parent Conversations &amp; Phone Call Transcripts (SQLite)</h2>
+      <div class="row">
+        <select id="histChannelFilter" onchange="refreshConversations()" style="width:auto;">
+          <option value="">All channels</option>
+          <option value="web_chat">web_chat</option>
+          <option value="phone_call">phone_call</option>
+          <option value="telegram">telegram</option>
+        </select>
+        <button class="ghost" onclick="refreshConversations()">🔄 Load Chats</button>
+      </div>
+    </div>
+    <div class="row" style="align-items:flex-start;">
+      <div id="convSessionsList" style="flex:1;min-width:320px;display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto;">
+        <div class="sub">Loading recent parent sessions...</div>
+      </div>
+      <div style="flex:1.4;min-width:340px;">
+        <div id="convDetailHeader" class="sub" style="margin-bottom:6px;">Select a session on the left to inspect transcript.</div>
+        <div id="convMessagesBox" style="background:#080d1a;border:1px solid var(--border);border-radius:8px;padding:10px;max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:8px;"></div>
       </div>
     </div>
   </div>
@@ -284,6 +317,40 @@ async function solRevoke() {
   refreshAll();
 }
 
+async function solInitMultisig() {
+  document.getElementById("solOut").textContent = "Initializing native 2-of-3 SPL Multisig (Child + Guard + Merchant)...";
+  const r = await fetch("/solana/escrow/multisig/init", {method: "POST"});
+  const d = await r.json();
+  document.getElementById("solOut").textContent = JSON.stringify(d, null, 2);
+  refreshAll();
+}
+
+async function solMultisigRelease() {
+  const amt = parseFloat(document.getElementById("solEscrowAmt").value || "1.0");
+  document.getElementById("solOut").textContent = `Signing 2-of-3 Delivery Release (Guard + Merchant, ${amt} USDC)...`;
+  const r = await fetch("/solana/escrow/release", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({order_id: `ord_ui_${Date.now()}`, amount_usdc: amt}),
+  });
+  const d = await r.json();
+  document.getElementById("solOut").textContent = JSON.stringify(d, null, 2);
+  refreshAll();
+}
+
+async function solMultisigRefund() {
+  const amt = parseFloat(document.getElementById("solEscrowAmt").value || "1.0");
+  document.getElementById("solOut").textContent = `Signing 2-of-3 Dispute Refund (Child + Guard, ${amt} USDC)...`;
+  const r = await fetch("/solana/escrow/dispute-refund", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({order_id: `ord_ui_${Date.now()}`, refund_id: `ref_ui_${Date.now()}`, amount_usdc: amt}),
+  });
+  const d = await r.json();
+  document.getElementById("solOut").textContent = JSON.stringify(d, null, 2);
+  refreshAll();
+}
+
 async function decideHitl(hitlId, approve) {
   const bio = document.getElementById("bioCheck").checked;
   const r = await fetch(`/policy/hitl/${hitlId}/approve-and-execute`, {
@@ -311,6 +378,10 @@ async function refreshAll() {
     document.getElementById("solFxLine").textContent =
       `NBG FX: 1 USD = ${fx.gel_per_usd || '?'} GEL (${fx.source || ''}) • SOL gas: ${Number(sd.sol_balance || 0).toFixed(4)} SOL`;
     document.getElementById("solAllowUsdc").textContent = Number(sd.delegated_allowance_usdc || 0).toFixed(2);
+    document.getElementById("solEscrowUsdc").textContent = Number(sd.escrow_usdc_balance || 0).toFixed(2);
+    const msInit = sd.escrow_multisig_initialized ? "✅" : "⏳";
+    document.getElementById("solMultisigLine").innerHTML =
+      `Multisig ${msInit} <b>${sd.escrow_multisig_threshold || '2-of-3'}</b> (Child+Guard+Merchant) • Merchant: <b id="solMerchUsdc" style="color:#86efac;">${Number(sd.merchant_usdc_balance || 0).toFixed(2)}</b> USDC`;
     document.getElementById("solKeyIso").textContent =
       `Owner key in Payment: ${sd.payment_has_owner_private_key ? 'EXPOSED' : 'ISOLATED ✅'} (${sd.mode})`;
     const fb = document.getElementById("solFreezeBadge");
@@ -323,7 +394,10 @@ async function refreshAll() {
     }
     const links = [];
     if (sd.owner_explorer_url) links.push(`<a href="${sd.owner_explorer_url}" target="_blank" style="color:var(--accent);">Owner Wallet ↗</a>`);
-    if (sd.ata_explorer_url) links.push(`<a href="${sd.ata_explorer_url}" target="_blank" style="color:var(--accent);">USDC ATA ↗</a>`);
+    if (sd.ata_explorer_url) links.push(`<a href="${sd.ata_explorer_url}" target="_blank" style="color:var(--accent);">Daughter USDC ATA ↗</a>`);
+    if (sd.escrow_multisig_explorer_url) links.push(`<a href="${sd.escrow_multisig_explorer_url}" target="_blank" style="color:#c4b5fd;">Multisig Account ↗</a>`);
+    if (sd.escrow_explorer_url) links.push(`<a href="${sd.escrow_explorer_url}" target="_blank" style="color:#fde68a;">Escrow ATA ↗</a>`);
+    if (sd.merchant_explorer_url) links.push(`<a href="${sd.merchant_explorer_url}" target="_blank" style="color:#86efac;">Merchant ATA ↗</a>`);
     if (sd.last_explorer_url) links.push(`<a href="${sd.last_explorer_url}" target="_blank" style="color:#86efac;">Last Devnet TX ↗</a>`);
     document.getElementById("solLinks").innerHTML = links.length ? links.join(" • ") : "Local mode — click Replenish / Approve to generate Devnet TX.";
   } catch (e) {}
@@ -365,12 +439,120 @@ async function refreshAll() {
     cb.textContent = ad.chain && ad.chain.intact ? `Chain: INTACT (${ad.chain.entries_count})` : "Chain: BROKEN";
     cb.className = "badge " + (ad.chain && ad.chain.intact ? "ok" : "err");
     document.getElementById("blockedBadge").textContent = "Blocked: " + (ad.blocked_count || 0);
-    document.getElementById("auditOut").textContent = JSON.stringify(ad.entries || [], null, 2);
+    const entries = ad.entries || [];
+    const solAudit = entries.filter(e => {
+      const p = e.payload || {};
+      return p.tx_sig || p.solana_tx_sig;
+    }).slice(0, 5).map(e => {
+      const sig = (e.payload || {}).tx_sig || (e.payload || {}).solana_tx_sig;
+      const url = `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
+      return `<a href="${url}" target="_blank" style="color:#86efac;">${e.action}: ${String(sig).slice(0, 14)}… ↗</a>`;
+    });
+    document.getElementById("auditSolLinks").innerHTML = solAudit.length ? "Solana TXs: " + solAudit.join(" • ") : "";
+    document.getElementById("auditOut").textContent = JSON.stringify(entries, null, 2);
   } catch (e) {}
 
   try {
     const pr = await fetch("/payment/history?limit=25");
-    document.getElementById("payOut").textContent = JSON.stringify(await pr.json(), null, 2);
+    const pd = await pr.json();
+    const sumEl = document.getElementById("paySolSummary");
+    const items = [];
+    for (const p of (pd.payments || []).slice(0, 6)) {
+      const usdc = p.amount_usdc != null ? ` (${Number(p.amount_usdc).toFixed(4)} USDC)` : "";
+      const exp = p.solana_explorer_url
+        ? `<a href="${p.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Devnet Explorer ↗</a>`
+        : (p.checkout_url ? `<a href="${p.checkout_url}" target="_blank" style="color:#38bdf8;">Flitt ↗</a>` : "");
+      items.push(`<div class="hitl-item" style="padding:8px 10px;flex-direction:row;justify-content:space-between;align-items:center;"><span><code>${p.pay_id}</code> • ${p.payment_rail || 'tbc'} • <b>${Number(p.amount_gel || 0).toFixed(2)} GEL</b>${usdc} • <span class="badge ${p.status === 'Succeeded' ? 'ok' : (p.status === 'Failed' ? 'err' : 'warn')}">${p.status}</span></span><span>${exp}</span></div>`);
+    }
+    for (const r of (pd.refunds || []).slice(0, 4)) {
+      const usdc = r.refunded_usdc != null ? ` (${Number(r.refunded_usdc).toFixed(4)} USDC)` : "";
+      const exp = r.solana_explorer_url
+        ? `<a href="${r.solana_explorer_url}" target="_blank" style="color:#fde68a;font-weight:700;">Refund Explorer ↗</a>`
+        : "";
+      items.push(`<div class="hitl-item" style="padding:8px 10px;flex-direction:row;justify-content:space-between;align-items:center;"><span>♻️ <code>${r.refund_id}</code> • <b>${Number(r.refunded_gel || 0).toFixed(2)} GEL</b>${usdc} • <span class="badge ok">${r.status}</span></span><span>${exp}</span></div>`);
+    }
+    sumEl.innerHTML = items.join("");
+    document.getElementById("payOut").textContent = JSON.stringify(pd, null, 2);
+  } catch (e) {}
+
+  await refreshConversations();
+}
+
+let selectedSessionId = null;
+
+function escHtml(txt) {
+  return String(txt || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function refreshConversations() {
+  try {
+    const ch = document.getElementById("histChannelFilter").value;
+    const qs = ch ? `?limit=20&channel=${encodeURIComponent(ch)}` : "?limit=20";
+    const r = await fetch(`/agent/history${qs}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    const listEl = document.getElementById("convSessionsList");
+    const sessions = d.sessions || [];
+    if (!sessions.length) {
+      listEl.innerHTML = '<div class="sub">No saved conversations yet. Send a message in /chat or via phone_call channel.</div>';
+      return;
+    }
+    listEl.innerHTML = sessions.map(s => {
+      const chBadge = s.channel === "phone_call" ? "📞 phone_call" : escHtml(s.channel);
+      const phone = s.caller_phone ? ` • ${escHtml(s.caller_phone)}` : "";
+      const activeBorder = selectedSessionId === s.session_id ? "border-color:var(--accent);" : "";
+      return `
+        <div class="hitl-item" style="cursor:pointer;padding:9px 11px;${activeBorder}" onclick="loadConversationDetail('${escHtml(s.session_id)}')">
+          <div class="row" style="justify-content:space-between;">
+            <b><code>${escHtml(s.session_id)}</code></b>
+            <span class="badge">${chBadge} (${s.message_count})</span>
+          </div>
+          <div class="sub">${escHtml(s.language)}${phone} • ${s.has_pending_basket ? '🛒 pending basket' : (s.last_order_id ? '✅ ' + escHtml(s.last_order_id) : 'idle')}</div>
+          <div style="font-size:12px;color:var(--text);">${escHtml(s.last_message_preview || '')}</div>
+        </div>
+      `;
+    }).join("");
+    if (!selectedSessionId && sessions[0]) {
+      await loadConversationDetail(sessions[0].session_id);
+    }
+  } catch (e) {}
+}
+
+async function loadConversationDetail(sid) {
+  selectedSessionId = sid;
+  try {
+    const r = await fetch(`/agent/history/${encodeURIComponent(sid)}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    const s = d.session || {};
+    const hdr = document.getElementById("convDetailHeader");
+    hdr.textContent = `Session ${sid} • channel=${s.channel || 'web_chat'}${s.caller_phone ? ' • phone=' + s.caller_phone : ''} • messages=${(d.messages || []).length}`;
+    const box = document.getElementById("convMessagesBox");
+    const msgs = d.messages || [];
+    if (!msgs.length) {
+      box.innerHTML = '<div class="sub">No messages in this session.</div>';
+      return;
+    }
+    box.innerHTML = msgs.map(m => {
+      const bg = m.role === "user" ? "#1d3a68" : "#192340";
+      const meta = [
+        m.role,
+        m.intent_action ? `intent=${m.intent_action}` : null,
+        m.latency_ms ? `${m.latency_ms}ms` : null,
+        m.policy_decision ? `policy=${m.policy_decision}` : null,
+        m.raw_stt_text ? `STT="${m.raw_stt_text}"` : null,
+      ].filter(Boolean).map(escHtml).join(" • ");
+      return `
+        <div style="background:${bg};border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
+          <div style="font-size:13px;">${escHtml(m.text)}</div>
+          <div class="sub" style="font-size:11px;margin-top:3px;">${meta} • ${escHtml(m.created_at)}</div>
+        </div>
+      `;
+    }).join("");
   } catch (e) {}
 }
 

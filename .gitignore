@@ -47,6 +47,7 @@ cloudflared.exe
 guard/audit_guard.db*
 guard/keys/
 payment/payment_tbc.db*
+agent/agent_history.db*
 merchant/static/thumbs/
 solana_rail/keys*/
 solana_rail/state.json

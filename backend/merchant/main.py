@@ -7,7 +7,7 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from merchant.cache import JsonDiskCache
@@ -29,7 +29,11 @@ from merchant.models import (
     VenueSearchResponse,
 )
 from merchant.translator import TranslatorService
-from merchant.ucp_service import UCPService
+from merchant.ucp_service import (
+    UCPService,
+    X402PaymentRequiredError,
+    X402VerificationError,
+)
 from merchant.wolt_client import WoltClient
 
 logging.basicConfig(
@@ -225,9 +229,30 @@ async def ucp_verify_prices(req: PriceVerifyRequest) -> PriceVerifyResponse:
 
 
 @app.post("/ucp/checkout", response_model=UCPCheckoutResponse)
-async def ucp_checkout(req: UCPCheckoutRequest) -> UCPCheckoutResponse:
+async def ucp_checkout(
+    req: UCPCheckoutRequest,
+    response: Response,
+    payment_signature: str | None = Header(default=None, alias="PAYMENT-SIGNATURE"),
+) -> UCPCheckoutResponse | JSONResponse:
     try:
-        return await ucp_service.checkout(req)
+        order, payment_resp_b64 = await ucp_service.checkout_with_x402(
+            req, payment_signature_header=payment_signature
+        )
+        if payment_resp_b64:
+            response.headers["PAYMENT-RESPONSE"] = payment_resp_b64
+        return order
+    except X402PaymentRequiredError as exc:
+        return JSONResponse(
+            status_code=402,
+            headers={"PAYMENT-REQUIRED": exc.header_b64},
+            content={
+                "detail": "Payment Required (x402 V2 Solana USDC)",
+                "order_id": exc.order_id,
+                "payment_required": exc.payment_required,
+            },
+        )
+    except X402VerificationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

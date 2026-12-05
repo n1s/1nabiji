@@ -110,6 +110,9 @@ class AgentSettings(BaseModel):
     vision_model: str = _resolved["vision_model"]
     stt_model: str = _resolved["stt_model"]
     llm_timeout_sec: float = float(os.getenv("AGENT_LLM_TIMEOUT_SEC", "15.0"))
+    db_path: Path = Path(
+        os.getenv("AGENT_DB_PATH", str(AGENT_DIR / "agent_history.db"))
+    )
 
 
 settings = AgentSettings()

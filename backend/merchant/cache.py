@@ -39,16 +39,20 @@ GROCERY_SYNONYMS: list[tuple[str, ...]] = [
     ("виноград", "grape", "ყურძენ"),
     ("гриб", "mushroom", "სოკო"),
     ("зелен", "кинз", "укроп", "петрушк", "herbs", "ქინძ", "კამა", "ოხრახუშ", "მწვანილ"),
-    ("молок", "milk", "რძე"),
-    ("хлеб", "батон", "bread", "პურ"),
+    ("молок", "milk", "რძე", "რძის"),
+    ("хлеб", "батон", "bread", "პურ", "ლავაშ", "lavash", "ბაგეტ", "baguette"),
+    ("черн", "чёрн", "темн", "ржан", "бородин", "black", "dark", "rye", "brown", "შავ", "ჭვავ", "ცეხვილ", "ბოროდინ"),
+    ("бел", "white", "თეთრ"),
+    ("тост", "toast", "ტოსტ"),
     ("сыр", "cheese", "ყველ"),
-    ("яйц", "яиц", "egg", "კვერცხ"),
+    ("яйц", "яиц", "egg", "eggs", "კვერცხ"),
     ("масл", "сливоч", "butter", "oil", "კარაქ", "ზეთ"),
+    ("оливк", "olive", "ზეითუნ"),
     ("сметан", "sour cream", "არაჟ"),
     ("творог", "cottage", "ხაჭო"),
-    ("мацони", "кефир", "йогурт", "yogurt", "მაწონ", "კეფირ", "იოგურტ"),
-    ("кури", "курин", "филе", "chicken", "ქათმ", "ფილე"),
-    ("мяс", "говяд", "свин", "meat", "beef", "pork", "ხორც"),
+    ("мацони", "кефир", "йогурт", "yogurt", "matsoni", "kefir", "მაწონ", "კეფირ", "იოგურტ"),
+    ("кури", "курин", "филе", "chicken", "fillet", "ქათმ", "ქათამ", "ფილე"),
+    ("мяс", "говяд", "свин", "meat", "beef", "pork", "steak", "ხორც", "სტეიკ"),
     ("рыб", "fish", "თევზ"),
     ("колбас", "сосис", "sausage", "ძეხვ", "სოსის"),
     ("рис", "rice", "ბრინჯ"),
@@ -57,14 +61,31 @@ GROCERY_SYNONYMS: list[tuple[str, ...]] = [
     ("мук", "flour", "ფქვილ"),
     ("сахар", "sugar", "შაქარ"),
     ("сол", "salt", "მარილ"),
-    ("вод", "water", "წყალ"),
+    ("вод", "water", "წყალ", "წყლი"),
+    ("газир", "минерал", "sparkling", "carbonated", "mineral", "borjomi", "likani", "nabeghlavi", "გაზიან", "მინერალ", "ბორჯომ", "ლიკან", "ნაბეღლავ"),
+    ("негазир", "still", "უგაზო"),
     ("сок", "juice", "წვენ"),
-    ("ча", "tea", "ჩაი"),
+    ("чай", "чая", "tea", "ჩაი"),
+    ("зелен", "green", "მწვან"),
     ("коф", "coffee", "ყავა"),
     ("вин", "wine", "ღვინ"),
     ("пив", "beer", "ლუდ"),
+    ("чач", "chacha", "ჭაჭ"),
+    ("водк", "vodka", "არაყ"),
+    ("хачапур", "khachapuri", "ხაჭაპურ"),
     ("шоколад", "chocolate", "შოკოლად"),
 ]
+
+
+def _term_matches(term: str, text: str) -> bool:
+    """Match ASCII words on word boundaries (avoiding 'tea' in 'steak' or 'can' in 'cancer'); prefix match non-ASCII roots."""
+    if not term or not text:
+        return False
+    if term.isascii():
+        if " " in term:
+            return term in text
+        return bool(re.search(rf"\b{re.escape(term)}(?:s|es)?\b", text))
+    return term in text
 
 
 def _expand_query_terms(query: str) -> list[str]:
@@ -76,7 +97,7 @@ def _expand_query_terms(query: str) -> list[str]:
         if tok not in terms:
             terms.append(tok)
     for group in GROCERY_SYNONYMS:
-        if any(stem in q_low for stem in group):
+        if any(_term_matches(stem, q_low) for stem in group):
             for stem in group:
                 if stem not in terms:
                     terms.append(stem)
@@ -270,14 +291,14 @@ class JsonDiskCache:
                 cat = (raw.get("category") or "").lower()
                 haystack = f"{name} {desc} {cat}"
                 score = 0.0
-                if q_low and q_low in name:
+                if q_low and _term_matches(q_low, name):
                     score += 8.0
-                elif q_low and q_low in haystack:
+                elif q_low and _term_matches(q_low, haystack):
                     score += 4.0
                 for term in terms:
-                    if term in name:
+                    if _term_matches(term, name):
                         score += 5.0
-                    elif term in haystack:
+                    elif _term_matches(term, haystack):
                         score += 1.5
                 if not q_low:
                     score = 1.0

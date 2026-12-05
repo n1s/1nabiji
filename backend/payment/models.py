@@ -70,14 +70,20 @@ class PayResponse(BaseModel):
     status: Literal[
         "Created", "Processing", "Succeeded", "Failed", "Returned", "PartialReturned"
     ]
+    payment_rail: str = "tbc_sandbox_gel"
     amount_gel: float
     amount_tetri: int
+    amount_usdc: float | None = None
     currency: str = "GEL"
     rec_id: str
     tbc_mode: str
     tbc_transaction_id: str | None = None
     tbc_rrn: str | None = None
     checkout_url: str | None = None
+    solana_tx_sig: str | None = None
+    solana_explorer_url: str | None = None
+    solana_memo: str | None = None
+    x402_trace: list[dict[str, Any]] = Field(default_factory=list)
     bank_error_code: str | None = None
     recovery_hint: str | None = None
     callback_received: bool = False
@@ -103,9 +109,12 @@ class RefundExecuteResponse(BaseModel):
     idempotent_replay: bool = False
     status: Literal["Returned", "PartialReturned", "Rejected"]
     refunded_gel: float
+    refunded_usdc: float | None = None
     remaining_refundable_gel: float
     tbc_cancel_ref: str
     tbc_mode: str
+    solana_tx_sig: str | None = None
+    solana_explorer_url: str | None = None
     message: str
 
 

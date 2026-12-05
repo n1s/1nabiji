@@ -80,6 +80,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "items": {"type": "string"},
                     "description": "List of requested grocery items",
                 },
+                "price_prefs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional per-item price preference ('cheapest' | 'most_expensive' | 'default')",
+                },
                 "merchants": {
                     "type": "array",
                     "items": {"type": "string"},

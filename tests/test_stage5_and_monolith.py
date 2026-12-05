@@ -17,6 +17,7 @@ from agent import main as agent_main
 from agent.clients import AgentStoreAndPolicyClient
 from agent.planner import ShoppingPlannerAgent
 from agent.quarantine import QuarantineExtractor
+from agent.storage import AgentHistoryDatabase
 from agent.vision import VisionDefectInspector
 from app import main as app_main
 from guard import main as guard_main
@@ -99,6 +100,20 @@ def monolith_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             venue_name="Carrefour Isani",
             merchant_id="carrefour_ge",
             category="bakery",
+            in_stock=True,
+        ),
+        ProductItem(
+            item_id="m_black_bread_1",
+            name=LocalizedText(en="Black Rye Bread 500g", ka="შავი ჭვავის პური 500გ"),
+            description=LocalizedText(en="Dark black rye bread", ka="შავი პური"),
+            price_tetri=280,
+            price_gel=2.80,
+            venue_id="v_carrefour",
+            venue_slug="carrefour-isani",
+            venue_name="Carrefour Isani",
+            merchant_id="carrefour_ge",
+            category="bakery",
+            unit_size="500 g",
             in_stock=True,
         ),
         ProductItem(
@@ -232,6 +247,7 @@ def monolith_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     planner = ShoppingPlannerAgent(
         clients=ag_clients,
         quarantine=q_ext,
+        db=AgentHistoryDatabase(tmp_path / "agent_history.db"),
         api_key="",
         base_url="",
         use_llm=False,
@@ -347,6 +363,107 @@ def test_monolith_ui_routes_health_and_one_line_model_switch(monolith_client: Te
     sw_back = monolith_client.post("/agent/llm/config", json={"profile": "cloud", "api_key": ""})
     assert sw_back.status_code == 200
     assert sw_back.json()["llm_profile"] == "cloud"
+
+
+def test_concise_voice_readback_strips_barcodes_and_formats_measures():
+    from agent.models import BasketLineSummary, BasketSummary
+
+    clean_ka = ShoppingPlannerAgent._clean_product_label(
+        "4860111950016 / ბებოს ლავაში პური 400", lang="ka"
+    )
+    clean_en = ShoppingPlannerAgent._clean_product_label(
+        "4860111950016 / Grandma's lavash bread 400", lang="en"
+    )
+    assert "4860111950016" not in clean_ka
+    assert clean_ka == "ბებოს ლავაში პური 400გ"
+    assert clean_en == "Grandma's lavash bread 400g"
+
+    milk_en = ShoppingPlannerAgent._clean_product_label(
+        "Sante milk 2.5% 1l/4860051007092", lang="en"
+    )
+    assert "4860051007092" not in milk_en
+    assert milk_en == "Sante milk 2.5% 1L"
+
+    zw_en = ShoppingPlannerAgent._clean_product_label(
+        "4860101500016 / Georgian white bread, sliced \u200b\u200b470",
+        unit_size="470 g",
+        lang="en",
+    )
+    assert zw_en == "Georgian white bread, sliced 470g"
+
+    no_dup = ShoppingPlannerAgent._clean_product_label(
+        "Ground black bread premium 500g/4860101501150",
+        unit_size="500 g",
+        lang="en",
+    )
+    assert no_dup == "Ground black bread premium 500g"
+
+    basket = BasketSummary(
+        cart_id="c_test",
+        cart_hash="h_test",
+        merchant_id="carrefour_ge",
+        venue_slug="carrefour-mtatsminda",
+        venue_name="Carrefour Mtatsminda",
+        subtotal_gel=2.55,
+        delivery_fee_gel=2.99,
+        total_gel=5.54,
+        delivery_address="Tbilisi, Rustaveli Ave 12",
+        lines=[
+            BasketLineSummary(
+                item_id="i1",
+                name_ka="4860111950016 / ბებოს ლავაში პური 400",
+                name_en="4860111950016 / Grandma's lavash bread 400",
+                quantity=1,
+                unit_price_gel=2.55,
+                line_total_gel=2.55,
+                merchant_id="carrefour_ge",
+                venue_slug="carrefour-mtatsminda",
+            )
+        ],
+    )
+    ka, en = ShoppingPlannerAgent._format_readback(basket)
+    assert "4860111950016" not in ka and "Rustaveli" not in ka
+    assert "4860111950016" not in en and "Rustaveli" not in en
+    assert ka == "Carrefour Mtatsminda: ბებოს ლავაში პური 400გ x1 — 2.55 ₾, მიტანა 2.99 ₾. დავადასტურო?"
+    assert en == "Carrefour Mtatsminda: Grandma's lavash bread 400g x1 — 2.55 GEL, delivery 2.99 GEL. Approve?"
+
+
+def test_black_bread_modifier_and_pending_basket_reset(monolith_client: TestClient):
+    from agent.planner import _extract_search_queries
+
+    assert _extract_search_queries("I wand black bread") == ["black bread"]
+    assert _extract_search_queries("მინდა შავი პური") == ["black bread"]
+    assert _extract_search_queries("хочу черный хлеб") == ["black bread"]
+    assert _extract_search_queries("ჭვავის პური") == ["rye bread"]
+
+    sid = "sess_bread_switch_test"
+    # Force deterministic planner so test runs offline without external LLM flakiness
+    monolith_client.post("/agent/llm/config", json={"profile": "cloud", "api_key": ""})
+    try:
+        r1 = monolith_client.post(
+            "/agent/chat",
+            json={"session_id": sid, "message": "i want cheapest bread"},
+        )
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["awaiting_confirmation"] is True
+
+        # Follow-up specifying "black bread" MUST replace the old white-bread pending basket
+        r2 = monolith_client.post(
+            "/agent/chat",
+            json={"session_id": sid, "message": "I wand black bread"},
+        )
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["awaiting_confirmation"] is True
+        joined = f"{d2['reply_en']} {d2['reply_ka']}".lower()
+        assert any(tok in joined for tok in ("black", "rye", "შავ", "ჭვავ", "tsekhvili", "ცეხვილ")), (
+            f"Expected black/rye bread instead of stale white bread, got: {d2['reply_en']}"
+        )
+        assert d2["basket"]["cart_id"] != d1["basket"]["cart_id"]
+    finally:
+        pass
+
 
 
 def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):

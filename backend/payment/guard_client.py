@@ -83,6 +83,18 @@ class GuardAndMerchantClient:
             data = resp.json()
             return bool(data.get("valid", False)), str(data.get("reason") or "unknown")
 
+    async def get_latest_audit_hash(self) -> str:
+        try:
+            async with self._guard_client() as client:
+                resp = await client.get("/guard/audit?limit=1")
+                resp.raise_for_status()
+                entries = resp.json().get("entries") or []
+                if entries:
+                    return str(entries[0].get("entry_hash") or "genesis")
+        except Exception:
+            pass
+        return "genesis"
+
     async def sync_merchant_checkout(
         self,
         *,
@@ -105,3 +117,40 @@ class GuardAndMerchantClient:
             )
             resp.raise_for_status()
             return resp.json()
+
+    async def checkout_x402_step(
+        self,
+        *,
+        cart_id: str,
+        cart_hash: str,
+        guard_token_id: str,
+        idempotency_key: str,
+        expected_usdc: float,
+        gel_per_usd: float,
+        order_id: str | None = None,
+        payment_signature: str | None = None,
+    ) -> tuple[int, dict[str, str], dict[str, Any]]:
+        headers: dict[str, str] = {}
+        if payment_signature:
+            headers["PAYMENT-SIGNATURE"] = payment_signature
+        async with self._merchant_client() as client:
+            resp = await client.post(
+                "/ucp/checkout",
+                headers=headers,
+                json={
+                    "cart_id": cart_id,
+                    "cart_hash": cart_hash,
+                    "payment_rail": "solana_x402_escrow",
+                    "payment_token": guard_token_id,
+                    "idempotency_key": idempotency_key,
+                    "expected_usdc": expected_usdc,
+                    "gel_per_usd": gel_per_usd,
+                    "order_id": order_id,
+                },
+            )
+            try:
+                body = resp.json()
+            except Exception:
+                body = {"raw": resp.text}
+            return resp.status_code, {k.lower(): v for k, v in resp.headers.items()}, body
+

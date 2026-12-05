@@ -115,6 +115,14 @@ class VenueMenuResponse(BaseModel):
 
 class CompareStoresRequest(BaseModel):
     queries: list[str] = Field(..., min_length=1, description="List of product queries")
+    price_prefs: list[str] | None = Field(
+        default=None,
+        description="Optional per-query price preference: 'cheapest' | 'most_expensive' | 'default'",
+    )
+    excluded_modifiers: list[list[str]] | None = Field(
+        default=None,
+        description="Optional per-query excluded modifier tokens (e.g. [['black']] when user asked 'white bread, not black')",
+    )
     merchants: list[str] | None = Field(
         default=None,
         description="Optional list of canonical merchant_ids e.g. ['carrefour_ge','goodwill_ge','agrohub_ge']",
@@ -248,6 +256,9 @@ class UCPCheckoutRequest(BaseModel):
     payment_token: str | None = None
     idempotency_key: str | None = None
     buyer_note: str = ""
+    expected_usdc: float | None = None
+    gel_per_usd: float | None = None
+    order_id: str | None = None
 
 
 class DeliveryEvent(BaseModel):
@@ -268,11 +279,16 @@ class UCPCheckoutResponse(BaseModel):
     currency: str = "GEL"
     total_tetri: int
     total_gel: float
+    amount_usdc: float | None = None
     cart_hash: str
     delivery_address: str
     eta_minutes: int
     idempotency_key: str
     idempotent_replay: bool = False
+    solana_tx_sig: str | None = None
+    solana_explorer_url: str | None = None
+    solana_memo: str | None = None
+    x402_verified_steps: list[dict[str, Any]] = Field(default_factory=list)
     timeline: list[DeliveryEvent] = Field(default_factory=list)
     proof_of_delivery: dict[str, Any] | None = None
 

@@ -142,6 +142,11 @@ def create_monolith_app() -> FastAPI:
     guard_main.firewall.solana_allowance_checker = (
         lambda req_usdc: solana_router.service.delegate_view().check_allowance(req_usdc)
     )
+    payment_main.service.solana_delegate = solana_router.service.delegate_view()
+    payment_main.service.solana_refund_executor = solana_router.service.execute_escrow_refund
+    merchant_main.ucp_service.escrow_target_provider = (
+        lambda: solana_router.service.delegate_view().get_escrow_target()
+    )
 
     # Wire internal zero-bypass ASGITransport bridges (Agent STILL never touches Payment)
     transport = httpx.ASGITransport(app=monolith)

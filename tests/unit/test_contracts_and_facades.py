@@ -17,6 +17,7 @@ from agent import main as agent_main
 from agent.clients import AgentStoreAndPolicyClient
 from agent.planner import ShoppingPlannerAgent
 from agent.quarantine import QuarantineExtractor
+from agent.storage import AgentHistoryDatabase
 from agent.vision import VisionDefectInspector
 from app import main as app_main
 from app.channels.telegram.bot import verify_telegram_init_data
@@ -169,6 +170,7 @@ def isolated_monolith(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     planner = ShoppingPlannerAgent(
         clients=ag_clients,
         quarantine=q_ext,
+        db=AgentHistoryDatabase(tmp_path / "agent_history.db"),
         api_key="",
         base_url="",
         use_llm=False,

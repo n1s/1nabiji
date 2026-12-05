@@ -97,12 +97,25 @@ class AgentStoreAndPolicyClient:
         )
 
     async def compare_stores(
-        self, queries: list[str], *, include_malicious: bool = False
+        self,
+        queries: list[str],
+        *,
+        include_malicious: bool = False,
+        price_prefs: list[str] | None = None,
+        excluded_modifiers: list[list[str]] | None = None,
+        merchants: list[str] | None = None,
     ) -> dict[str, Any]:
-        return await self.call_mcp_tool(
-            "ucp_compare_stores",
-            {"queries": queries, "include_malicious": include_malicious},
-        )
+        payload: dict[str, Any] = {
+            "queries": queries,
+            "include_malicious": include_malicious,
+        }
+        if price_prefs is not None:
+            payload["price_prefs"] = price_prefs
+        if excluded_modifiers is not None:
+            payload["excluded_modifiers"] = excluded_modifiers
+        if merchants is not None:
+            payload["merchants"] = merchants
+        return await self.call_mcp_tool("ucp_compare_stores", payload)
 
     async def create_cart(
         self,

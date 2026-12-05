@@ -4,11 +4,12 @@ import asyncio
 import hashlib
 import hmac
 import json
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from merchant.cache import JsonDiskCache
+from merchant.cache import GROCERY_SYNONYMS, JsonDiskCache, _term_matches, _tokenize
 from merchant.config import CANONICAL_MERCHANTS, resolve_canonical_merchant, settings
 from merchant.malicious import MALICIOUS_VENUE, build_malicious_items
 from merchant.models import (
@@ -84,15 +85,176 @@ def _sign_mandate(payload: dict[str, Any]) -> str:
     ).hexdigest()
 
 
+_GLOBAL_NON_FOOD_KEYWORDS: tuple[str, ...] = (
+    "soap", "shampoo", "lotion", "shower", "deodorant", "toothpaste", "perfume",
+    "detergent", "bleach", "sponge", "napkin", "wipe", "wipes", "diaper", "cosmetic",
+    "aloe", "cat food", "dog food", "kitten", "puppy", "felix", "whiskas", "pedigree", "pet food",
+    "საპონ", "შამპუნ", "ლოსიონ", "დეოდორანტ", "სარეცხ", "საწმენდ", "საფენ", "ძაღლის", "კატის", "კნუტ", "ლეკვ",
+    "мыло", "шампунь", "котят", "щенк",
+)
+
+_FLAVOR_OR_NEGATED_KEYWORDS: tuple[str, ...] = (
+    "without sugar", "sugar free", "sugar-free", "no sugar", "zero sugar", "უშაქრო",
+    "taste", "flavor", "flavour", "broth", "bouillon", "seasoning",
+    "ბულიონ", "სანელებ", "არომატ", "გემო",
+)
+
+_STAPLE_PENALTY_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "milk": (
+        "biscuit", "biscuits", "cookie", "chocolate", "candy", "wafer", "cake", "ice cream",
+        "bar", "sticks", "cream", "condensed", "powder", "formula", "coffee", "cocoa", "soap", "aloe", "bread",
+        "შოკოლად", "ბისკვიტ", "ორცხობ", "ნაყინ", "კრემ", "ჩხირ", "შესქელებ", "ტკბილ", "საპონ", "პური",
+        "шоколад", "печень", "бисквит", "конфет", "сгущ",
+    ),
+    "bread": (
+        "crumbs", "crispy", "crisp", "cracker", "rusk", "hamburger", "burger", "hot dog", "sticks",
+        "ხრაშუნ", "ორცხობ", "სუხარ", "ჰამბურგერ", "ბურგერ", "ჩხირ",
+        "сухар", "хлебц", "гамбургер",
+    ),
+    "water": (
+        "watermelon", "micellar", "coconut", "flavor", "flavoured", "lemonade", "tea", "juice",
+        "საზამთრო", "მიცელარ", "ქოქოს", "ლიმონათ",
+    ),
+    "eggs": (
+        "eggplant", "kinder", "chocolate", "noodle", "pasta", "mayonnaise",
+        "ბადრიჯ", "შოკოლად", "მაკარონ",
+    ),
+    "cheese": (
+        "cheesecake", "chips", "cracker", "sauce", "stick", "sticks", "snack", "popcorn",
+        "biscuit", "biscuits", "cookie", "crouton", "puff", "taste", "flavor", "glazed", "coconut",
+        "ჩიფს", "სოუს", "ჩხირ", "ორცხობ", "მოჭიქულ",
+    ),
+    "sugar": (
+        "energy drink", "soft drink", "soda", "cola", "chocolate", "candy", "yogurt",
+        "juice", "biscuit", "biscuits", "cookie", "gum", "without", "zero", "free", "drink",
+        "ენერგეტიკ", "ლიმონათ", "უშაქრო", "სასმელ",
+    ),
+    "salt": (
+        "salty", "salted", "caramel", "coffee", "stick", "sticks", "cracker", "chips", "biscuit",
+        "biscuits", "nuts", "peanut", "sunflower", "snack", "ჩხირ", "ჩიფს", "ორცხობ", "ყავა",
+    ),
+    "apple": (
+        "juice", "vinegar", "cider", "pie", "candy", "tea", "soft drink", "soda", "lemonade",
+        "mirinda", "fanta", "drink", "yogurt", "puree", "compote", "cookie", "biscuit", "jam",
+        "წვენ", "ძმარ", "ჩაი", "ლიმონათ", "სასმელ", "იოგურტ", "ორცხობ", "ჯემ",
+    ),
+    "chicken": (
+        "broth", "bouillon", "noodle", "vermicelli", "pasta", "soup", "chips", "flavor", "taste",
+        "seasoning", "cat", "dog", "ბულიონ", "სუპ", "სანელებ", "ჩიფს", "ვერმიშელ",
+    ),
+    "beef": (
+        "broth", "bouillon", "noodle", "vermicelli", "pasta", "soup", "chips", "flavor", "taste",
+        "seasoning", "cat", "dog", "ბულიონ", "სუპ", "სანელებ", "ჩიფს", "ვერმიშელ",
+    ),
+    "juice": (
+        "yogurt", "candy", "gum", "biscuit", "biscuits", "cookie", "იოგურტ",
+    ),
+}
+
+
+def _synonym_group_for_token(tok: str) -> tuple[str, ...]:
+    for group in GROCERY_SYNONYMS:
+        if any(_term_matches(stem, tok) or _term_matches(tok, stem) for stem in group):
+            return tuple(dict.fromkeys([tok, *group]))
+    return (tok,)
+
+
+def _pick_best_candidate(
+    query: str,
+    candidates: list[ProductItem],
+    *,
+    price_pref: str = "default",
+    excluded_modifiers: list[str] | None = None,
+) -> ProductItem:
+    """Pick cheapest or most-expensive item within the highest query-relevance & staple-match tier."""
+    q_low = (query or "").strip().lower()
+    tokens = [t for t in _tokenize(q_low) if len(t) >= 2]
+    token_groups = [_synonym_group_for_token(tok) for tok in tokens]
+    excl_groups = [_synonym_group_for_token(m.lower()) for m in (excluded_modifiers or []) if m]
+
+    # Check if user explicitly asked for non-food or broth/flavor words
+    apply_non_food_filter = not any(_term_matches(kw, q_low) for kw in _GLOBAL_NON_FOOD_KEYWORDS)
+    apply_flavor_filter = not any(_term_matches(kw, q_low) for kw in _FLAVOR_OR_NEGATED_KEYWORDS)
+
+    # Identify staple penalty list unless user explicitly asked for a snack/derivative word
+    active_penalties: tuple[str, ...] = ()
+    for staple, bad_words in _STAPLE_PENALTY_KEYWORDS.items():
+        if _term_matches(staple, q_low) and not any(_term_matches(bw, q_low) for bw in bad_words):
+            active_penalties = bad_words
+            break
+
+    want_expensive = price_pref == "most_expensive"
+
+    def _rank_key(item: ProductItem) -> tuple[int, int, int, int, int, int]:
+        name_txt = f"{item.name.en or ''} {item.name.ka or ''}".lower()
+        desc_txt = f"{item.description.en or ''} {item.description.ka or ''}".lower()
+        all_txt = f"{name_txt} {desc_txt}"
+
+        # 0 = clean (no excluded modifier), 1 = contains an excluded modifier
+        excl_hit = 1 if any(
+            any(_term_matches(st, name_txt) for st in grp) for grp in excl_groups
+        ) else 0
+
+        # 0 = food, 1 = soap / shampoo / detergent / cosmetic / pet food
+        non_food_hit = 1 if (
+            apply_non_food_filter and any(_term_matches(kw, name_txt) for kw in _GLOBAL_NON_FOOD_KEYWORDS)
+        ) else 0
+
+        # 0 = real staple, 1 = derivative snack / broth cube / "without sugar" drink / flavor-only item
+        snack_penalty = 1 if (
+            (active_penalties and any(_term_matches(bw, name_txt) for bw in active_penalties))
+            or (apply_flavor_filter and any(_term_matches(kw, name_txt) for kw in _FLAVOR_OR_NEGATED_KEYWORDS))
+        ) else 0
+
+        name_hits = sum(1 for grp in token_groups if any(_term_matches(st, name_txt) for st in grp))
+        any_hits = sum(1 for grp in token_groups if any(_term_matches(st, all_txt) for st in grp))
+
+        price_key = -item.price_tetri if want_expensive else item.price_tetri
+        return (excl_hit, non_food_hit, snack_penalty, -name_hits, -any_hits, price_key)
+
+    return min(candidates, key=_rank_key)
+
+
+class X402PaymentRequiredError(Exception):
+    """Raised when x402 checkout requires a Solana PAYMENT-SIGNATURE (HTTP 402)."""
+
+    def __init__(
+        self,
+        *,
+        payment_required: dict[str, Any],
+        header_b64: str,
+        order_id: str,
+    ) -> None:
+        super().__init__("Payment Required (x402 V2 Solana USDC)")
+        self.payment_required = payment_required
+        self.header_b64 = header_b64
+        self.order_id = order_id
+
+
+class X402VerificationError(Exception):
+    """Raised when one of the 5 x402 on-chain verification steps fails."""
+
+    def __init__(self, reason: str, status_code: int = 402) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.status_code = status_code
+
+
 class UCPService:
-    """Backend UCP layer: store comparison, create_cart, Cart Mandate, /ucp/checkout, delivery."""
+    """Backend UCP layer: store comparison, create_cart, Cart Mandate, /ucp/checkout (incl. x402), delivery."""
 
     def __init__(self, wolt: WoltClient, cache: JsonDiskCache) -> None:
+        from solana_rail.x402 import X402OnChainVerifier
+
         self.wolt = wolt
         self.cache = cache
         self._carts: dict[str, CartMandate] = {}
         self._orders: dict[str, UCPCheckoutResponse] = {}
         self._idempotency: dict[str, str] = {}
+        self._pending_x402_orders: dict[str, dict[str, Any]] = {}
+        self._x402_responses: dict[str, str] = {}
+        self.x402_verifier = X402OnChainVerifier()
+        self.escrow_target_provider: Any = None
         self._malicious_index: dict[str, ProductItem] = {
             it.item_id: it for it in build_malicious_items("grocery")
         }
@@ -166,24 +328,38 @@ class UCPService:
             covered_count = 0
             missing_queries: list[str] = []
 
-            for q, s_res in zip(req.queries, search_results):
+            for idx, (q, s_res) in enumerate(zip(req.queries, search_results)):
                 sources_used.add(s_res.data_source)
+                pref = (
+                    req.price_prefs[idx]
+                    if req.price_prefs and idx < len(req.price_prefs)
+                    else "default"
+                )
+                excl = (
+                    req.excluded_modifiers[idx]
+                    if req.excluded_modifiers and idx < len(req.excluded_modifiers)
+                    else None
+                )
                 candidates = [
                     it
                     for it in s_res.items
                     if it.merchant_id == m_id and it.venue_slug == venue_slug
                 ]
-                if not candidates:
+                if not candidates or (pref == "most_expensive" and len(candidates) < 4):
                     # Query this specific branch's in-venue assortment directly
                     menu_res = await self.wolt.get_venue_menu(
-                        venue_slug, query=q, limit=10, force_offline=force_offline
+                        venue_slug, query=q, limit=25, force_offline=force_offline
                     )
                     sources_used.add(menu_res.data_source)
-                    candidates = menu_res.items
+                    by_id = {it.item_id: it for it in candidates}
+                    for it in menu_res.items:
+                        by_id.setdefault(it.item_id, it)
+                    candidates = list(by_id.values())
 
                 if candidates:
-                    # Pick mainstream lowest sensible price for this ingredient
-                    best_item = min(candidates, key=lambda x: x.price_tetri)
+                    best_item = _pick_best_candidate(
+                        q, candidates, price_pref=pref, excluded_modifiers=excl
+                    )
                     venue_name = best_item.venue_name
                     lines.append(
                         MatchedStoreLine(
@@ -224,8 +400,34 @@ class UCPService:
                 )
             )
 
-        # Sort by highest coverage first, then lowest total price
-        store_entries.sort(key=lambda s: (-s.covered_count, s.total_tetri))
+        def _store_name_match_count(entry: StoreComparisonEntry) -> int:
+            score = 0
+            for ln in entry.lines:
+                if not ln.matched or ln.item is None:
+                    continue
+                q_tokens = [t for t in _tokenize((ln.requested_query or "").lower()) if len(t) >= 2]
+                if not q_tokens:
+                    continue
+                name_txt = f"{ln.item.name.en or ''} {ln.item.name.ka or ''}".lower()
+                if all(
+                    any(_term_matches(st, name_txt) for st in _synonym_group_for_token(tok))
+                    for tok in q_tokens
+                ):
+                    score += 1
+            return score
+
+        # Sort by highest coverage first, then exact product-name matches (so category breadcrumbs don't beat real items);
+        # if user wanted ALL items most_expensive, prefer highest total, else lowest total.
+        all_expensive = bool(req.price_prefs) and len(req.price_prefs) == len(req.queries) and all(
+            p == "most_expensive" for p in req.price_prefs
+        )
+        store_entries.sort(
+            key=lambda s: (
+                -s.covered_count,
+                -_store_name_match_count(s),
+                -s.total_tetri if all_expensive else s.total_tetri,
+            )
+        )
 
         rec = store_entries[0] if store_entries and store_entries[0].covered_count > 0 else None
         savings = 0.0
@@ -465,11 +667,23 @@ class UCPService:
             items=lines,
         )
 
-    async def checkout(self, req: UCPCheckoutRequest) -> UCPCheckoutResponse:
+    def _resolve_escrow_target(self) -> dict[str, str | None]:
+        if self.escrow_target_provider is not None:
+            return self.escrow_target_provider()
+        from solana_rail.delegate_view import PaymentDelegateView
+
+        return PaymentDelegateView().get_escrow_target()
+
+    async def checkout_with_x402(
+        self,
+        req: UCPCheckoutRequest,
+        payment_signature_header: str | None = None,
+    ) -> tuple[UCPCheckoutResponse, str | None]:
         idem_key = req.idempotency_key or f"idem_{req.cart_id}"
         if idem_key in self._idempotency:
             existing_order = self._orders[self._idempotency[idem_key]]
-            return existing_order.model_copy(update={"idempotent_replay": True})
+            resp_hdr = self._x402_responses.get(existing_order.order_id)
+            return existing_order.model_copy(update={"idempotent_replay": True}), resp_hdr
 
         cart = self._carts.get(req.cart_id)
         if not cart:
@@ -480,8 +694,106 @@ class UCPService:
             raise ValueError("Cart Mandate expired")
 
         m_cfg = CANONICAL_MERCHANTS.get(cart.merchant_id, {})
-        order_id = f"ord_{uuid.uuid4().hex[:12]}"
         now_iso = _now_utc().isoformat()
+
+        amount_usdc: float | None = None
+        solana_tx_sig: str | None = None
+        solana_explorer_url: str | None = None
+        solana_memo: str | None = None
+        x402_verified_steps: list[dict[str, Any]] = []
+        payment_resp_b64: str | None = None
+
+        if req.payment_rail == "solana_x402_escrow":
+            from solana_rail.x402 import build_payment_required_payload, encode_x402_header
+
+            pending_key = f"{cart.cart_id}:{idem_key}"
+            pending = self._pending_x402_orders.get(pending_key)
+            order_id = (
+                pending["order_id"]
+                if pending
+                else (req.order_id or f"ord_{uuid.uuid4().hex[:12]}")
+            )
+            target = self._resolve_escrow_target()
+            usdc_mint = str((pending or {}).get("usdc_mint") or target.get("usdc_mint") or "")
+            escrow_ata = str((pending or {}).get("escrow_ata") or target.get("escrow_usdc_ata") or "")
+            escrow_owner = str((pending or {}).get("escrow_owner") or target.get("escrow_owner") or "")
+            if not usdc_mint or not escrow_ata or not escrow_owner:
+                raise ValueError(
+                    "Solana USDC mint / Escrow ATA not initialized yet (Replenish / Approve USDC first)"
+                )
+
+            gel_per_usd = float(req.gel_per_usd or 2.60)
+            amount_usdc = (
+                float(pending["amount_usdc"])
+                if pending
+                else round(
+                    float(req.expected_usdc)
+                    if req.expected_usdc is not None
+                    else (cart.total_gel / max(gel_per_usd, 0.01)),
+                    6,
+                )
+            )
+            required_amount_raw = int(round(amount_usdc * 1_000_000))
+
+            if not payment_signature_header:
+                pr_payload = build_payment_required_payload(
+                    order_id=order_id,
+                    cart_id=cart.cart_id,
+                    cart_hash=cart.cart_hash,
+                    amount_gel=cart.total_gel,
+                    amount_usdc=amount_usdc,
+                    usdc_mint=usdc_mint,
+                    escrow_ata=escrow_ata,
+                    escrow_owner=escrow_owner,
+                )
+                pr_b64 = encode_x402_header(pr_payload)
+                self._pending_x402_orders[pending_key] = {
+                    "order_id": order_id,
+                    "amount_usdc": amount_usdc,
+                    "usdc_mint": usdc_mint,
+                    "escrow_ata": escrow_ata,
+                    "escrow_owner": escrow_owner,
+                    "payment_required": pr_payload,
+                }
+                raise X402PaymentRequiredError(
+                    payment_required=pr_payload,
+                    header_b64=pr_b64,
+                    order_id=order_id,
+                )
+
+            try:
+                ver = await self.x402_verifier.verify_payment_signature(
+                    payment_signature_header=payment_signature_header,
+                    expected_order_id=order_id,
+                    expected_cart_hash=cart.cart_hash,
+                    expected_mint=usdc_mint,
+                    expected_escrow_ata=escrow_ata,
+                    required_amount_raw=required_amount_raw,
+                )
+            except ValueError as exc:
+                raise X402VerificationError(str(exc), status_code=402) from exc
+
+            solana_tx_sig = ver["tx_sig"]
+            solana_explorer_url = ver["explorer_url"]
+            solana_memo = ver["memo"]
+            x402_verified_steps = ver["steps"]
+            self._pending_x402_orders.pop(pending_key, None)
+
+            payment_resp_b64 = encode_x402_header(
+                {
+                    "x402Version": 2,
+                    "verified": True,
+                    "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+                    "orderId": order_id,
+                    "txSig": solana_tx_sig,
+                    "explorerUrl": solana_explorer_url,
+                    "steps": len(x402_verified_steps),
+                }
+            )
+            self._x402_responses[order_id] = payment_resp_b64
+        else:
+            order_id = req.order_id or f"ord_{uuid.uuid4().hex[:12]}"
+
         order = UCPCheckoutResponse(
             order_id=order_id,
             cart_id=cart.cart_id,
@@ -494,21 +806,34 @@ class UCPService:
             currency=cart.currency,
             total_tetri=cart.total_tetri,
             total_gel=cart.total_gel,
+            amount_usdc=amount_usdc,
             cart_hash=cart.cart_hash,
             delivery_address=cart.delivery_address,
             eta_minutes=m_cfg.get("eta_minutes", 35),
             idempotency_key=idem_key,
             idempotent_replay=False,
+            solana_tx_sig=solana_tx_sig,
+            solana_explorer_url=solana_explorer_url,
+            solana_memo=solana_memo,
+            x402_verified_steps=x402_verified_steps,
             timeline=[
                 DeliveryEvent(
                     status="confirmed",
                     timestamp=now_iso,
-                    message=f"UCP order confirmed via {req.payment_rail}",
+                    message=(
+                        f"UCP x402 order confirmed via Solana Devnet (5/5 RPC checks, tx={solana_tx_sig[:12]}...)"
+                        if req.payment_rail == "solana_x402_escrow" and solana_tx_sig
+                        else f"UCP order confirmed via {req.payment_rail}"
+                    ),
                 )
             ],
         )
         self._orders[order_id] = order
         self._idempotency[idem_key] = order_id
+        return order, payment_resp_b64
+
+    async def checkout(self, req: UCPCheckoutRequest) -> UCPCheckoutResponse:
+        order, _ = await self.checkout_with_x402(req)
         return order
 
     def get_order(self, order_id: str) -> UCPCheckoutResponse | None:
