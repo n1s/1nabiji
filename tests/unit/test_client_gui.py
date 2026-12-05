@@ -146,3 +146,10 @@ def test_miniapp_shows_amount_when_hitl_present() -> None:
     html = MINIAPP.read_text(encoding="utf-8")
     assert "amountValue" in html
     assert "Approve ${Number(amountGel).toFixed(2)} GEL" in html or "Approve " in html
+
+
+def test_miniapp_hides_amount_without_order_context() -> None:
+    """A dash beside the currency symbol reads as a bug; hide the block instead."""
+    html = MINIAPP.read_text(encoding="utf-8")
+    assert 'amountBlock.classList.add("hidden")' in html
+    assert 'amountValue.textContent = "—"' not in html
