@@ -1,5 +1,4 @@
-"""Module D: Stage 5 Shopping & Vision Refund Agent."""
+from agent.main import planner, speech_client, vision_inspector
+from app.agent.facade import contract_router
 
-from agent.main import app as agent_app, planner, router, speech_client, vision_inspector
-
-__all__ = ["agent_app", "planner", "router", "speech_client", "vision_inspector"]
+__all__ = ["contract_router", "planner", "vision_inspector", "speech_client"]

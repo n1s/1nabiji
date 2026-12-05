@@ -1,5 +1,4 @@
-"""Module C: Payment Adapter (Live Flitt GEL + TBC Sandbox). Never imported by agent."""
+from app.payment.adapter import FlittTBCPaymentAdapter, PaymentProvider, payment_adapter
+from app.payment.router import router
 
-from payment.main import app as payment_app, service as payment_service
-
-__all__ = ["payment_app", "payment_service"]
+__all__ = ["PaymentProvider", "FlittTBCPaymentAdapter", "payment_adapter", "router"]

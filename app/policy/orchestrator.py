@@ -1,14 +1,28 @@
 from __future__ import annotations
 
+import logging
 import uuid
-from typing import Any, Literal
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any, Awaitable, Callable, Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.contracts.schemas import (
+    ApprovalRequest,
+    ApprovalResult,
+    AuditEntry,
+    Decision,
+    DecisionStatus,
+    OrderStatus,
+    PaymentIntent,
+)
+from app.payment.adapter import FlittTBCPaymentAdapter
 from guard import main as guard_main
-from payment import main as payment_main
+
+logger = logging.getLogger("zaricart.policy")
 
 
 class PolicyEvaluateRequest(BaseModel):
@@ -54,8 +68,11 @@ class PolicyRefundRequest(BaseModel):
     execute_refund: bool = True
 
 
+HITLNotifier = Callable[[str, float, str], Awaitable[None]]
+
+
 class PolicyOrchestrator:
-    """Implements PRD §2 & §4 `evaluate_and_execute(intent)` bridging Guard -> Payment."""
+    """Implements PRD §2 & §4 `evaluate_and_execute(intent)` bridging Guard -> `app.payment`."""
 
     def __init__(
         self,
@@ -69,6 +86,20 @@ class PolicyOrchestrator:
         self.payment_base_url = payment_base_url.rstrip("/")
         self.guard_transport = guard_transport
         self.payment_transport = payment_transport
+        self._hitl_notifiers: list[HITLNotifier] = []
+
+    def register_hitl_notifier(self, cb: HITLNotifier) -> None:
+        if cb not in self._hitl_notifiers:
+            self._hitl_notifiers.append(cb)
+
+    async def _notify_hitl(self, hitl_id: str | None, total_gel: float, reason: str) -> None:
+        if not hitl_id:
+            return
+        for cb in self._hitl_notifiers:
+            try:
+                await cb(hitl_id, total_gel, reason)
+            except Exception as exc:
+                logger.warning("HITL notifier failed (%s): %s", hitl_id, exc)
 
     def _guard_client(self) -> httpx.AsyncClient:
         kw: dict[str, Any] = {"base_url": self.guard_base_url, "timeout": 12.0}
@@ -78,13 +109,11 @@ class PolicyOrchestrator:
             kw["transport"] = httpx.ASGITransport(app=guard_main.app)
         return httpx.AsyncClient(**kw)
 
-    def _payment_client(self) -> httpx.AsyncClient:
-        kw: dict[str, Any] = {"base_url": self.payment_base_url, "timeout": 20.0}
-        if self.payment_transport is not None:
-            kw["transport"] = self.payment_transport
-        else:
-            kw["transport"] = httpx.ASGITransport(app=payment_main.app)
-        return httpx.AsyncClient(**kw)
+    def _payment_adapter(self) -> FlittTBCPaymentAdapter:
+        return FlittTBCPaymentAdapter(
+            payment_base_url=self.payment_base_url,
+            transport=self.payment_transport,
+        )
 
     async def evaluate_and_execute(self, req: PolicyEvaluateRequest) -> dict[str, Any]:
         guard_payload = {
@@ -103,6 +132,13 @@ class PolicyOrchestrator:
             guard_data = g_resp.json()
 
         decision = guard_data.get("decision")
+        if decision == "HITL_REQUIRED":
+            await self._notify_hitl(
+                guard_data.get("hitl_request_id"),
+                float(guard_data.get("canonical_total_gel") or 0.0),
+                str(guard_data.get("reason") or ""),
+            )
+
         if decision != "APPROVED" or not guard_data.get("payment_token"):
             return {
                 "decision": decision,
@@ -113,18 +149,14 @@ class PolicyOrchestrator:
             }
 
         idem = req.idempotency_key or f"pol_{uuid.uuid4().hex[:12]}"
-        pay_payload = {
-            "payment_token": guard_data["payment_token"],
-            "idempotency_key": idem,
-            "rec_id": req.rec_id,
-            "simulate_bank_error": req.simulate_bank_error,
-            "checkout_mode": req.checkout_mode,
-            "sync_merchant_checkout": req.sync_merchant_checkout,
-        }
-        async with self._payment_client() as p_client:
-            p_resp = await p_client.post("/payment/pay", json=pay_payload)
-            p_resp.raise_for_status()
-            pay_data = p_resp.json()
+        pay_data = await self._payment_adapter().create_payment(
+            payment_token=guard_data["payment_token"],
+            idempotency_key=idem,
+            rec_id=req.rec_id,
+            checkout_mode=req.checkout_mode,
+            simulate_bank_error=req.simulate_bank_error,
+            sync_merchant_checkout=req.sync_merchant_checkout,
+        )
 
         return {
             "decision": "APPROVED",
@@ -132,6 +164,42 @@ class PolicyOrchestrator:
             "guard_response": guard_data,
             "payment": pay_data,
         }
+
+    async def evaluate_intent(self, intent: PaymentIntent) -> Decision:
+        """PRD §4 / `app.contracts.schemas` contract wrapper around `evaluate_and_execute`."""
+        res = await self.evaluate_and_execute(
+            PolicyEvaluateRequest(
+                mandate_id=intent.mandate_id,
+                cart_id=intent.cart_id,
+                claimed_total_gel=float(intent.claimed_total_gel),
+            )
+        )
+        raw_dec = str(res.get("decision") or "BLOCKED")
+        g_resp = res.get("guard_response") or {}
+        pay = res.get("payment") or {}
+        mc = pay.get("merchant_checkout") or {}
+
+        if raw_dec == "APPROVED":
+            status = DecisionStatus.AUTO_APPROVED
+        elif raw_dec == "HITL_REQUIRED":
+            status = DecisionStatus.AWAITING_APPROVAL
+        else:
+            status = DecisionStatus.BLOCKED
+
+        recomputed = g_resp.get("canonical_total_gel")
+        return Decision(
+            intent_id=str(
+                res.get("hitl_request_id")
+                or (g_resp.get("payment_token") or {}).get("token_id")
+                or f"dec_{uuid.uuid4().hex[:10]}"
+            ),
+            status=status,
+            reason=str(res.get("reason") or ""),
+            recomputed_total_gel=(
+                Decimal(f"{float(recomputed):.2f}") if recomputed is not None else None
+            ),
+            order_id=mc.get("order_id") or pay.get("order_id"),
+        )
 
     async def approve_hitl_and_execute(
         self, hitl_id: str, req: PolicyHITLApproveRequest
@@ -152,7 +220,9 @@ class PolicyOrchestrator:
             if g_resp.status_code == 404:
                 raise HTTPException(status_code=404, detail=f"HITL '{hitl_id}' not found")
             if g_resp.status_code == 400:
-                raise HTTPException(status_code=400, detail=g_resp.json().get("detail", "Invalid HITL state"))
+                raise HTTPException(
+                    status_code=400, detail=g_resp.json().get("detail", "Invalid HITL state")
+                )
             g_resp.raise_for_status()
             guard_data = g_resp.json()
 
@@ -169,18 +239,12 @@ class PolicyOrchestrator:
             }
 
         idem = req.idempotency_key or f"hitl_pay_{uuid.uuid4().hex[:12]}"
-        async with self._payment_client() as p_client:
-            p_resp = await p_client.post(
-                "/payment/pay",
-                json={
-                    "payment_token": guard_data["payment_token"],
-                    "idempotency_key": idem,
-                    "checkout_mode": req.checkout_mode,
-                    "sync_merchant_checkout": req.sync_merchant_checkout,
-                },
-            )
-            p_resp.raise_for_status()
-            pay_data = p_resp.json()
+        pay_data = await self._payment_adapter().create_payment(
+            payment_token=guard_data["payment_token"],
+            idempotency_key=idem,
+            checkout_mode=req.checkout_mode,
+            sync_merchant_checkout=req.sync_merchant_checkout,
+        )
 
         return {
             "decision": "APPROVED",
@@ -189,6 +253,36 @@ class PolicyOrchestrator:
             "guard_response": guard_data,
             "payment": pay_data,
         }
+
+    async def decide_approval(
+        self,
+        req: ApprovalRequest,
+        *,
+        decided_by: str = "family_member",
+        biometric_verified: bool = False,
+    ) -> ApprovalResult:
+        res = await self.approve_hitl_and_execute(
+            req.decision_id,
+            PolicyHITLApproveRequest(
+                approve=req.approve,
+                decided_by=decided_by,
+                biometric_verified=biometric_verified,
+            ),
+        )
+        pay = res.get("payment") or {}
+        mc = pay.get("merchant_checkout") or {}
+        if res.get("decision") == "APPROVED" and pay.get("status") == "Succeeded":
+            ord_status = OrderStatus.PAID
+        elif res.get("decision") == "APPROVED" and pay.get("status") == "Failed":
+            ord_status = OrderStatus.FAILED
+        else:
+            ord_status = OrderStatus.BLOCKED
+        return ApprovalResult(
+            decision_id=req.decision_id,
+            order_id=mc.get("order_id") or pay.get("order_id"),
+            status=ord_status,
+            reason=str(res.get("reason") or ""),
+        )
 
     async def evaluate_and_execute_refund(self, req: PolicyRefundRequest) -> dict[str, Any]:
         guard_payload = {
@@ -222,19 +316,13 @@ class PolicyOrchestrator:
             }
 
         idem = req.idempotency_key or f"ref_{uuid.uuid4().hex[:12]}"
-        async with self._payment_client() as p_client:
-            p_resp = await p_client.post(
-                "/payment/refund",
-                json={
-                    "refund_token": guard_data["refund_token"],
-                    "idempotency_key": idem,
-                    "original_pay_id": req.pay_id,
-                    "amount_gel": req.requested_refund_gel,
-                    "reason": req.defect_reason,
-                },
-            )
-            p_resp.raise_for_status()
-            refund_data = p_resp.json()
+        refund_data = await self._payment_adapter().refund_payment(
+            refund_token=guard_data["refund_token"],
+            idempotency_key=idem,
+            original_pay_id=req.pay_id,
+            amount_gel=req.requested_refund_gel,
+            reason=req.defect_reason,
+        )
 
         return {
             "decision": "APPROVED",
@@ -242,6 +330,47 @@ class PolicyOrchestrator:
             "guard_response": guard_data,
             "refund": refund_data,
         }
+
+    async def list_audit_entries(self, limit: int = 100) -> list[AuditEntry]:
+        async with self._guard_client() as g_client:
+            resp = await g_client.get(f"/guard/audit?limit={limit}")
+            resp.raise_for_status()
+            raw_entries = resp.json().get("entries") or []
+
+        out: list[AuditEntry] = []
+        for idx, e in enumerate(raw_entries, start=1):
+            ts_raw = e.get("timestamp")
+            try:
+                at = datetime.fromisoformat(ts_raw) if ts_raw else datetime.now(timezone.utc)
+            except Exception:
+                at = datetime.now(timezone.utc)
+            det = e.get("details") or {}
+            subject = str(
+                det.get("order_id")
+                or det.get("cart_id")
+                or det.get("mandate_id")
+                or det.get("hitl_id")
+                or e.get("event_id")
+                or "system"
+            )
+            reason = str(
+                det.get("reason")
+                or (", ".join(det.get("blocked_rules") or []) if det.get("blocked_rules") else "")
+                or e.get("decision")
+                or ""
+            )
+            out.append(
+                AuditEntry(
+                    id=int(e.get("seq") or idx),
+                    at=at,
+                    actor=str(e.get("actor") or "policy"),
+                    action=str(e.get("action") or "evaluate"),
+                    subject=subject,
+                    reason=reason,
+                    details=str(det) if det else None,
+                )
+            )
+        return out
 
 
 orchestrator = PolicyOrchestrator()

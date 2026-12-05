@@ -12,13 +12,22 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent import main as agent_main
+from app.agent import contract_router as agent_contract_router
+from app.channels.telegram import notify_hitl_pending
+from app.channels.telegram import router as telegram_router
+from app.payment import router as payment_contract_router
+from app.policy import contract_router as policy_contract_router
 from app.policy import orchestrator as policy_orchestrator
 from app.policy.orchestrator import router as policy_router
+from app.store import router as store_contract_router
+from app.voice import router as voice_router
 from guard import main as guard_main
-from guard.merchant_client import MerchantVerificationClient
 from merchant import main as merchant_main
 from merchant.config import settings as merchant_settings
 from payment import main as payment_main
+
+# Re-import verification helpers after app routers
+from guard.merchant_client import MerchantVerificationClient
 from payment.guard_client import GuardAndMerchantClient
 
 logging.basicConfig(
@@ -47,10 +56,11 @@ def create_monolith_app() -> FastAPI:
         description=(
             "Modular monolith combining Store (Wolt + 2Nabiji + UCP + MCP), "
             "Policy & Guard Firewall (Ed25519 AP2 + NBG FX + Guard LLM + SHA-256 Audit), "
-            "Payment Rail 1 (Live Flitt GEL + TBC Sandbox), Stage 5 Dual-LLM Shopping & "
-            "Vision Agent, and /chat + /approve UIs."
+            "Payment Rail 1 (Live Flitt GEL + TBC Sandbox), Stage 5 LangGraph Dual-LLM & "
+            "Vision Agent, Voice Gateway (Whisper + ElevenLabs eleven_v4), Telegram Biometry "
+            "HITL channel, and /chat + /approve UIs."
         ),
-        version="1.0.0",
+        version="1.1.0",
     )
     monolith.add_middleware(
         CORSMiddleware,
@@ -68,7 +78,7 @@ def create_monolith_app() -> FastAPI:
         name="thumbs",
     )
 
-    # Include domain routers cleanly
+    # Core microservice domain routers
     _include_app_routes(
         monolith,
         merchant_main.app,
@@ -87,6 +97,14 @@ def create_monolith_app() -> FastAPI:
     monolith.include_router(policy_router)
     monolith.include_router(agent_main.router)
 
+    # Unified `app/*` contract facades & channels
+    monolith.include_router(store_contract_router)
+    monolith.include_router(policy_contract_router)
+    monolith.include_router(payment_contract_router)
+    monolith.include_router(agent_contract_router)
+    monolith.include_router(voice_router)
+    monolith.include_router(telegram_router)
+
     # Wire internal zero-bypass ASGITransport bridges (Agent STILL never touches Payment)
     transport = httpx.ASGITransport(app=monolith)
     guard_main.firewall.merchant = MerchantVerificationClient(
@@ -101,6 +119,8 @@ def create_monolith_app() -> FastAPI:
     )
     policy_orchestrator.guard_transport = transport
     policy_orchestrator.payment_transport = transport
+    policy_orchestrator.register_hitl_notifier(notify_hitl_pending)
+
     agent_main.planner.clients.merchant_base_url = "http://monolith.local"
     agent_main.planner.clients.policy_base_url = "http://monolith.local"
     agent_main.planner.clients.merchant_transport = transport
@@ -111,9 +131,18 @@ def create_monolith_app() -> FastAPI:
         return {
             "ok": True,
             "mode": "modular_monolith",
-            "modules": ["store", "policy_guard", "payment_flitt_tbc", "agent_stage5", "ui"],
+            "modules": [
+                "store",
+                "policy_guard",
+                "payment_flitt_tbc",
+                "agent_stage5_langgraph",
+                "voice_whisper_elevenlabs",
+                "telegram_biometry",
+                "ui",
+            ],
             "agent_llm_configured": agent_main.planner.has_valid_key,
             "agent_model": agent_main.planner.model,
+            "agent_profile": agent_main.planner.llm_profile,
             "guard_llm_configured": guard_main.firewall.llm.has_valid_key,
             "flitt_enabled": payment_main.service.tbc.flitt.is_configured,
             "audit_chain": guard_main.firewall.db.verify_audit_chain(),
@@ -124,12 +153,13 @@ def create_monolith_app() -> FastAPI:
         return HTMLResponse(
             """
             <!DOCTYPE html><html><head><meta charset="utf-8"><title>ZariCart / 1nabiji</title>
-            <style>body{font-family:Inter,system-ui,sans-serif;background:#0b1020;color:#eef3ff;padding:40px;max-width:780px;margin:auto}
+            <style>body{font-family:Inter,system-ui,sans-serif;background:#0b1020;color:#eef3ff;padding:40px;max-width:820px;margin:auto}
             a{color:#38bdf8;text-decoration:none;font-weight:600} .card{background:#131b31;border:1px solid #2a375c;border-radius:12px;padding:18px;margin:12px 0}</style>
             </head><body>
             <h1>🛡️ ZariCart / 1nabiji — Unified Modular Monolith</h1>
             <div class="card"><a href="/chat">🛒 /chat — Parent Voice/Text Grocery Agent + Vision Refund</a></div>
             <div class="card"><a href="/approve">👨‍👩‍👧 /approve — Family AP2 Mandates, HITL Approval &amp; Audit Log</a></div>
+            <div class="card"><a href="/api/channels/telegram/biometry">👆 /api/channels/telegram/biometry — Telegram Fingerprint Mini App</a></div>
             <div class="card">Consoles: <a href="/store/ui">/store/ui</a> • <a href="/policy/ui">/policy/ui</a> • <a href="/payment/ui">/payment/ui</a> • <a href="/docs">/docs</a></div>
             </body></html>
             """

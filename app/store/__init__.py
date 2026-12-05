@@ -1,5 +1,4 @@
-"""Module A: Store adapter exposing Merchant Wolt + 2Nabiji + UCP + MCP."""
+from app.store.adapter import StoreContractAdapter, store_adapter
+from app.store.router import router
 
-from merchant.main import app as merchant_app, cache, mcp_server, ucp_service, wolt_client
-
-__all__ = ["merchant_app", "cache", "mcp_server", "ucp_service", "wolt_client"]
+__all__ = ["StoreContractAdapter", "store_adapter", "router"]
