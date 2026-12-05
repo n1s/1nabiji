@@ -80,12 +80,12 @@ Run from `D:\PycharmProject\DuckTape` with `(.venv)` activated:
 
 ### Run Full Test Suite (`94/94` passing — Unit Contracts + Red-Team + Microservices + Stage 5 + Solana Stages 9–11 + client GUI + security)
 ```powershell
-python -m pytest merchant/tests guard/tests payment/tests tests -v
+python -m pytest tests backend/merchant/tests backend/guard/tests backend/payment/tests -v
 ```
 
 ### Launch Unified Modular Monolith (Recommended Single Command)
 ```powershell
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+PYTHONPATH=backend:contracts python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 # or: python scripts/run_monolith.py --port 8000
 ```
 - Parent Shopping + Vision Refund UI: `http://127.0.0.1:8000/chat`
@@ -108,19 +108,23 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/agent/llm/config -ContentTy
 
 ## 6. Key File Map
 
-- `app/`
-  - `app/main.py` — Unified FastAPI modular monolith mounting all domain engines & `app/*` contract facades
-  - `app/contracts/schemas.py` — Single source of truth Pydantic contracts shared by all channels
-  - `app/store/` — Store contract adapter (`/api/store/*`) wrapping `merchant/`
-  - `app/policy/` — `PolicyOrchestrator` + contract router (`/api/policy/*`) bridging `guard/` → `app.payment`
-  - `app/payment/` — `PaymentProvider` adapter (`/api/payment/callback`) wrapping `payment/`
-  - `app/agent/` — Facade (`/api/agent/*`) wrapping `agent/` (zero payment access)
-  - `app/voice/` — Unified Groq Whisper + ElevenLabs `eleven_v4` STT/TTS gateway (`/api/voice/*`)
-  - `app/channels/telegram/` — Migrated `aiogram 3` + `BiometricManager` Mini App + `cloudflared` tunnel wired to HITL approvals
-  - `app/ui/chat.html` & `app/ui/approve.html` — Parent & Family Web UIs
-- `agent/`, `merchant/`, `guard/`, `payment/` — Core Stage 1–5 services (also runnable standalone on `:8003–:8006`)
-- `tests/`
-  - `tests/unit/test_contracts_and_facades.py` — Contract & facade unit tests
-  - `tests/redteam/test_redteam_suite.py` — All PRD/README red-team attack scenarios
-  - `tests/test_stage5_and_monolith.py` — LangGraph Dual-LLM, MCP, 1-line model switcher, and Vision `proof_of_delivery` tests
-- `docs/architecture.md` & `scripts/run_monolith.py` — Architecture overview & monolith launch helper
+The repository is split into three trees (see [`docs/repo-split.md`](docs/repo-split.md)):
+
+- `backend/` — all services and the monolith
+  - `backend/app/main.py` — unified FastAPI monolith mounting every domain engine
+  - `backend/app/{store,policy,payment,agent}/` — thin contract facades over the
+    standalone services (`/api/store/*`, `/api/policy/*`, `/api/payment/*`, `/api/agent/*`)
+  - `backend/app/voice/` — Groq Whisper + ElevenLabs STT/TTS gateway (`/api/voice/*`)
+  - `backend/app/channels/telegram/` — aiogram 3 BiometricManager Mini App + HITL
+  - `backend/app/security.py` — access guard (password login + rate limit)
+  - `backend/guard/` — Agent Firewall + AP2 mandates (port 8004)
+  - `backend/merchant/` — Wolt + 2Nabiji catalog, UCP, MCP, x402 (port 8003)
+  - `backend/payment/` — Flitt + TBC rail (port 8005)
+  - `backend/agent/` — LangGraph Dual-LLM planner + Vision (port 8006)
+  - `backend/solana_rail/` — Devnet USDC rail, x402, 2-of-3 multisig escrow
+- `contracts/` — `app_contracts/schemas.py`, the single source of truth for API models
+- `client/` — static only, no secrets: `ui/` (chat, family dashboard, login) and
+  `mini-apps/telegram/` (BiometricManager WebApp)
+
+Tests: `tests/` (unit + redteam + stage suites), `backend/{guard,merchant,payment}/tests/`.
+
