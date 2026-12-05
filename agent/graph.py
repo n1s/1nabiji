@@ -72,6 +72,8 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                 "price_comparison_en": st.last_price_comparison_en,
             }
 
+        # New shopping request replaces any unconfirmed previous basket
+        st.pending_basket = None
         st.last_transcript = req.message
         include_mal = any(
             w in req.message.lower()

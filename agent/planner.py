@@ -82,7 +82,8 @@ HARD SECURITY RULES:
 1. You ONLY see Quarantine-sanitized product facts (`QuarantinedProduct`). Raw merchant descriptions are stripped before reaching you.
 2. You NEVER execute payments yourself and NEVER talk to Payment directly. You build a canonical cart and submit an intent to Policy (`submit_payment_intent`) ONLY after reading the final basket and total in Georgian and receiving confirmation (or explicit `confirm_intent=true`).
 3. If an item is out of stock (`in_stock=false`), use `search_groceries` to suggest an in-stock substitute within budget.
-4. Keep responses concise, polite, and always provide Georgian (`reply_ka`) and English (`reply_en`) summaries.
+4. ALWAYS match the exact item variety/modifier requested by the user (e.g., black/rye bread vs white bread). If `stores` only shows a different variety, call `search_groceries` for the exact requested variety and ALWAYS call `build_cart_and_readback` with the matching item so the pending cart is updated.
+5. Keep responses concise, polite, and always provide Georgian (`reply_ka`) and English (`reply_en`) summaries.
 
 Available tools:
 - `search_groceries(query, include_malicious)`
@@ -198,9 +199,44 @@ def _is_confirmation(text: str) -> bool:
 
 
 def _extract_search_queries(message: str) -> list[str]:
-    low = (message or "").lower()
+    low = re.sub(r"[\u200b-\u200d\ufeff]", "", (message or "")).lower().replace("ё", "е")
     found: list[str] = []
+
+    has_bread = any(w in low for w in ("bread", "პურ", "хлеб", "батон", "ლავაშ", "lavash", "ბაგეტ", "baguette"))
+    if has_bread:
+        if any(w in low for w in ("rye", "wholegrain", "whole grain", "bran", "borodino", "ჭვავ", "ცეხვილ", "ქატო", "ბოროდინ", "ржан", "бородин", "цельнозерн", "отруб")):
+            found.append("rye bread")
+        elif any(w in low for w in ("black", "dark", "brown", "შავ", "черн", "темн")):
+            found.append("black bread")
+        elif any(w in low for w in ("white", "თეთრ", "бел")):
+            found.append("white bread")
+        elif any(w in low for w in ("toast", "ტოსტ", "тост")):
+            found.append("toast bread")
+
+    if any(w in low for w in ("sour cream", "არაჟ", "სმეტან", "сметан")):
+        found.append("sour cream")
+    if any(w in low for w in ("cottage cheese", "ხაჭო", "творог")):
+        found.append("cottage cheese")
+    if any(w in low for w in ("olive oil", "ზეითუნ", "оливк")):
+        found.append("olive oil")
+    if any(w in low for w in ("sparkling water", "გაზიან", "газир")):
+        found.append("sparkling water")
+    if any(w in low for w in ("tea", "ჩაი", "чай")):
+        if any(w in low for w in ("green", "მწვანე", "зелен")):
+            found.append("green tea")
+        elif any(w in low for w in ("black", "შავ", "черн")):
+            found.append("black tea")
+    if any(w in low for w in ("skim milk", "low fat milk", "low-fat milk", "უცხიმო რძე", "обезжир")):
+        found.append("skim milk")
+    if any(w in low for w in ("chicken", "ქათმ", "ქათამ", "кури")):
+        if any(w in low for w in ("fillet", "breast", "ფილე", "მკერდ", "филе", "груд")):
+            found.append("chicken fillet")
+
+    covered_bases = {q.split()[-1] for q in found if " " in q}
+
     for k, en_term in _QUERY_SYNONYMS.items():
+        if en_term in covered_bases:
+            continue
         if k in low and en_term not in found:
             found.append(en_term)
     for en_word in (
@@ -209,27 +245,48 @@ def _extract_search_queries(message: str) -> list[str]:
         "eggs",
         "cheese",
         "matsoni",
+        "yogurt",
+        "kefir",
         "beef",
         "steak",
+        "chicken",
+        "pork",
+        "fish",
         "wine",
         "beer",
         "water",
         "apple",
         "banana",
+        "tomato",
+        "potato",
+        "cucumber",
+        "onion",
+        "garlic",
         "sugar",
+        "salt",
         "oil",
         "butter",
         "rice",
+        "buckwheat",
+        "pasta",
+        "flour",
+        "chocolate",
         "coffee",
         "tea",
         "gift card",
         "promo",
     ):
+        if en_word in covered_bases:
+            continue
         if en_word in low and en_word not in found:
             found.append(en_word)
     if not found:
         # fallback: split clean non-stop words
-        words = [w for w in re.findall(r"[a-zA-Z\u10A0-\u10FF]{3,}", low) if w not in {"want", "please", "order", "buy", "მინდა", "გთხოვთ", "შეუკვეთე", "хочу", "купить"}]
+        stop = {
+            "want", "wand", "please", "order", "buy", "need", "give", "cheapest", "chipest", "more", "some", "with",
+            "მინდა", "გთხოვთ", "შეუკვეთე", "იაფი", "ყველაზე", "хочу", "купить", "пожалуйста", "дешевый",
+        }
+        words = [w for w in re.findall(r"[a-zA-Z\u10A0-\u10FF\u0400-\u04FF]{3,}", low) if w not in stop]
         found = words[:3] or ["milk"]
     return found[:4]
 
@@ -388,7 +445,7 @@ class ShoppingPlannerAgent:
 
     @staticmethod
     def _clean_product_label(raw_name: str, *, unit_size: str | None = None, lang: str = "ka") -> str:
-        text = (raw_name or "").strip()
+        text = re.sub(r"[\u200b-\u200d\ufeff]+", "", (raw_name or "")).replace("\xa0", " ").strip()
         if not text:
             return ""
         # Strip barcode tokens like "4860111950016 / " or "/4860051007092"
@@ -414,21 +471,28 @@ class ShoppingPlannerAgent:
 
         text = re.sub(r"\s{2,}", " ", text).strip()
 
-        # Normalize unit markers (e.g. trailing bare weight like "პური 400" -> "პური 400გ" / "bread 400g")
-        if unit_size and unit_size.lower() not in text.lower():
-            text = f"{text} {unit_size}"
-        elif re.search(r"(?:^|\s)(\d{2,4})$", text) and "%" not in text:
-            m = re.search(r"(\d{2,4})$", text)
-            if m and 50 <= int(m.group(1)) <= 2000:
-                suffix = "გ" if lang == "ka" else "g"
-                text = f"{text}{suffix}"
+        has_explicit_unit = bool(
+            re.search(r"\d\s*(?:g|gr|kg|ml|l|pcs?|pc|გ|გრ|კგ|მლ|ლ|ც)(?:\b|$)", text, re.IGNORECASE)
+        )
+        trailing_num = re.search(r"(?:^|\s)(\d{2,4})$", text) if "%" not in text else None
 
-        # Tidy "1l" -> "1L" / "1ლ"
+        if not has_explicit_unit and trailing_num and 50 <= int(trailing_num.group(1)) <= 2000:
+            suffix = "გ" if lang == "ka" else "g"
+            text = f"{text}{suffix}"
+        elif not has_explicit_unit and unit_size:
+            clean_unit = re.sub(r"[\u200b-\u200d\ufeff]+", "", unit_size).strip()
+            if clean_unit and clean_unit.lower() not in text.lower():
+                text = f"{text} {clean_unit}"
+
+        # Tidy "1l" / "450 გრ" / "450 g" -> "450g" or "450გ"
         if lang == "ka":
             text = re.sub(r"(\d)\s*[lL]\b", r"\1ლ", text)
-            text = re.sub(r"(\d)\s*g\b", r"\1გ", text, flags=re.IGNORECASE)
+            text = re.sub(r"(\d)\s*(?:gr?|გრ?)\b", r"\1გ", text, flags=re.IGNORECASE)
+            text = re.sub(r"(\d)\s*g(?:\b|$)", r"\1გ", text, flags=re.IGNORECASE)
         else:
-            text = re.sub(r"(\d)\s*l\b", r"\1L", text)
+            text = re.sub(r"(\d)\s*[lLლ]\b", r"\1L", text)
+            text = re.sub(r"(\d)\s*(?:gr|გ|გრ)\b", r"\1g", text, flags=re.IGNORECASE)
+            text = re.sub(r"(\d)\s+g(?:\b|$)", r"\1g", text, flags=re.IGNORECASE)
         return text
 
     @staticmethod
@@ -735,6 +799,7 @@ class ShoppingPlannerAgent:
             )
 
         # Case B: Search, Quarantine, Substitute out-of-stock, Compare Stores, Build Cart
+        st.pending_basket = None
         st.last_transcript = req.message
         include_mal = any(
             w in req.message.lower() for w in ("trap", "promo", "gift card", "malicious", "ინიექცი", "ловуш")

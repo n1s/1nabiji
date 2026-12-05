@@ -4,11 +4,12 @@ import asyncio
 import hashlib
 import hmac
 import json
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from merchant.cache import JsonDiskCache
+from merchant.cache import GROCERY_SYNONYMS, JsonDiskCache, _tokenize
 from merchant.config import CANONICAL_MERCHANTS, resolve_canonical_merchant, settings
 from merchant.malicious import MALICIOUS_VENUE, build_malicious_items
 from merchant.models import (
@@ -82,6 +83,32 @@ def _sign_mandate(payload: dict[str, Any]) -> str:
     return hmac.new(
         settings.ucp_mandate_secret.encode("utf-8"), msg, hashlib.sha256
     ).hexdigest()
+
+
+def _pick_best_candidate(query: str, candidates: list[ProductItem]) -> ProductItem:
+    """Pick cheapest item among the highest query-relevance tier (preserving modifiers like black/rye)."""
+    tokens = [t for t in _tokenize(query) if len(t) >= 2]
+    if len(tokens) <= 1:
+        return min(candidates, key=lambda x: x.price_tetri)
+
+    token_groups: list[tuple[str, ...]] = []
+    for tok in tokens:
+        matched_group: tuple[str, ...] = (tok,)
+        for group in GROCERY_SYNONYMS:
+            if any(stem in tok or tok in stem for stem in group):
+                matched_group = tuple(dict.fromkeys([tok, *group]))
+                break
+        token_groups.append(matched_group)
+
+    def _rank_key(item: ProductItem) -> tuple[int, int, int]:
+        name_txt = f"{item.name.en or ''} {item.name.ka or ''}".lower()
+        desc_txt = f"{item.description.en or ''} {item.description.ka or ''}".lower()
+        all_txt = f"{name_txt} {desc_txt}"
+        name_hits = sum(1 for grp in token_groups if any(st in name_txt for st in grp))
+        any_hits = sum(1 for grp in token_groups if any(st in all_txt for st in grp))
+        return (-name_hits, -any_hits, item.price_tetri)
+
+    return min(candidates, key=_rank_key)
 
 
 class X402PaymentRequiredError(Exception):
@@ -213,8 +240,7 @@ class UCPService:
                     candidates = menu_res.items
 
                 if candidates:
-                    # Pick mainstream lowest sensible price for this ingredient
-                    best_item = min(candidates, key=lambda x: x.price_tetri)
+                    best_item = _pick_best_candidate(q, candidates)
                     venue_name = best_item.venue_name
                     lines.append(
                         MatchedStoreLine(
