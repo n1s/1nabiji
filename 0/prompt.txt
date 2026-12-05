@@ -1,0 +1,15 @@
+is a1 very loaded?
+
+---
+
+does this app need docker?
+
+---
+
+how can we do this ?
+Merging it into the monolith would
+ save roughly 150 MB, as docs/host-capacity.md recommends.
+
+---
+
+go
