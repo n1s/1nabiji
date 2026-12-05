@@ -4,7 +4,7 @@ import asyncio
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from fastapi import HTTPException
 
@@ -23,6 +23,7 @@ from payment.models import (
 from payment.storage import PaymentDatabase
 from payment.tbc_client import TBCSandboxClient
 from solana_rail.delegate_view import PaymentDelegateView
+from solana_rail.x402 import decode_x402_header, encode_x402_header
 
 
 def _now_utc() -> datetime:
@@ -30,7 +31,7 @@ def _now_utc() -> datetime:
 
 
 class PaymentService:
-    """Stage 4 + Stage 9: Payment Service (TBC/Flitt GEL + Solana Delegate View).
+    """Stage 4 + Stage 9/10: Payment Service (TBC/Flitt GEL + Solana x402 Delegate View).
 
     Hard security & reliability invariants:
     - Rejects ANY payment or refund without a valid, unconsumed Ed25519 token signed by Guard.
@@ -45,15 +46,18 @@ class PaymentService:
         tbc: TBCSandboxClient | None = None,
         clients: GuardAndMerchantClient | None = None,
         solana_delegate: PaymentDelegateView | None = None,
+        solana_refund_executor: Callable[..., Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self.db = db or PaymentDatabase(settings.db_path, settings.default_rec_id)
         self.tbc = tbc or TBCSandboxClient()
         self.clients = clients or GuardAndMerchantClient()
         self.solana_delegate = solana_delegate or PaymentDelegateView()
+        self.solana_refund_executor = solana_refund_executor
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     def _row_to_pay_response(self, row: dict[str, Any], *, replayed: bool = False) -> PayResponse:
         mc = json.loads(row["merchant_checkout_json"]) if row.get("merchant_checkout_json") else None
+        trace = json.loads(row["x402_trace_json"]) if row.get("x402_trace_json") else []
         return PayResponse(
             pay_id=row["pay_id"],
             order_id=row["order_id"],
@@ -63,13 +67,19 @@ class PaymentService:
             idempotency_key=row["idempotency_key"],
             idempotent_replay=replayed,
             status=row["status"],
+            payment_rail=row.get("payment_rail") or "tbc_sandbox_gel",
             amount_gel=float(row["amount_gel"]),
             amount_tetri=int(row["amount_tetri"]),
+            amount_usdc=float(row["amount_usdc"]) if row.get("amount_usdc") is not None else None,
             rec_id=row["rec_id"],
             tbc_mode=row["tbc_mode"],
             tbc_transaction_id=row.get("tbc_transaction_id"),
             tbc_rrn=row.get("tbc_rrn"),
             checkout_url=row.get("checkout_url"),
+            solana_tx_sig=row.get("solana_tx_sig"),
+            solana_explorer_url=row.get("solana_explorer_url"),
+            solana_memo=row.get("solana_memo"),
+            x402_trace=trace,
             bank_error_code=row.get("bank_error_code"),
             recovery_hint=row.get("recovery_hint"),
             callback_received=bool(row.get("callback_received")),
@@ -154,6 +164,290 @@ class PaymentService:
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
 
+    async def _execute_solana_x402_pay(self, req: PayRequest, tok: Any) -> PayResponse:
+        pay_id = f"sol_pay_{uuid.uuid4().hex[:12]}"
+        order_id = req.order_id or f"ord_{uuid.uuid4().hex[:12]}"
+        rec_id = req.rec_id or f"sol_del_{self.solana_delegate.keystore.delegate_address[:8]}"
+        x402_trace: list[dict[str, Any]] = [
+            {
+                "step": "guard_ed25519_token",
+                "ok": True,
+                "token_id": tok.token_id,
+                "amount_gel": tok.amount_gel,
+                "amount_usdc": tok.amount_usdc,
+                "gel_per_usd": tok.gel_per_usd,
+            }
+        ]
+
+        # Step 1 of x402 V2: Challenge Merchant /ucp/checkout (expect HTTP 402 + PAYMENT-REQUIRED)
+        try:
+            st1, hdr1, body1 = await self.clients.checkout_x402_step(
+                cart_id=tok.cart_id,
+                cart_hash=tok.cart_hash,
+                guard_token_id=tok.token_id,
+                idempotency_key=req.idempotency_key,
+                expected_usdc=tok.amount_usdc,
+                gel_per_usd=tok.gel_per_usd,
+                order_id=order_id,
+                payment_signature=None,
+            )
+        except Exception as exc:
+            err_msg = f"Merchant x402 challenge failed: {exc}"
+            self.db.save_payment(
+                {
+                    "pay_id": pay_id,
+                    "idempotency_key": req.idempotency_key,
+                    "order_id": order_id,
+                    "cart_id": tok.cart_id,
+                    "mandate_id": tok.mandate_id,
+                    "guard_token_id": tok.token_id,
+                    "rec_id": rec_id,
+                    "payment_rail": "solana_x402_escrow",
+                    "amount_gel": tok.amount_gel,
+                    "amount_tetri": tok.amount_tetri,
+                    "amount_usdc": tok.amount_usdc,
+                    "status": "Failed",
+                    "tbc_mode": "solana_devnet_x402",
+                    "x402_trace": x402_trace,
+                    "bank_error_code": "merchant_x402_unreachable",
+                    "recovery_hint": err_msg,
+                    "request": req.model_dump(exclude={"payment_token"}),
+                }
+            )
+            saved = self.db.get_payment(pay_id)
+            assert saved is not None
+            return self._row_to_pay_response(saved, replayed=False)
+
+        if st1 == 402 and hdr1.get("payment-required"):
+            pr = decode_x402_header(hdr1["payment-required"])
+            order_id = str(pr.get("orderId") or order_id)
+            pay_to_ata = str(pr["payTo"])
+            escrow_owner = str(pr["escrowOwner"])
+            usdc_mint = str(pr["asset"])
+            amount_usdc = float(pr.get("amountUsdc") or tok.amount_usdc)
+            amount_raw = int(pr["amount"])
+            x402_trace.append(
+                {
+                    "step": "merchant_http_402",
+                    "ok": True,
+                    "status_code": 402,
+                    "network": pr.get("network"),
+                    "order_id": order_id,
+                    "pay_to": pay_to_ata,
+                    "amount_usdc": amount_usdc,
+                }
+            )
+        elif st1 == 200 and body1.get("idempotent_replay"):
+            # Already settled previously
+            self.db.save_payment(
+                {
+                    "pay_id": pay_id,
+                    "idempotency_key": req.idempotency_key,
+                    "order_id": body1.get("order_id") or order_id,
+                    "cart_id": tok.cart_id,
+                    "mandate_id": tok.mandate_id,
+                    "guard_token_id": tok.token_id,
+                    "rec_id": rec_id,
+                    "payment_rail": "solana_x402_escrow",
+                    "amount_gel": tok.amount_gel,
+                    "amount_tetri": tok.amount_tetri,
+                    "amount_usdc": tok.amount_usdc,
+                    "status": "Succeeded",
+                    "tbc_mode": "solana_devnet_x402",
+                    "solana_tx_sig": body1.get("solana_tx_sig"),
+                    "solana_explorer_url": body1.get("solana_explorer_url"),
+                    "solana_memo": body1.get("solana_memo"),
+                    "x402_trace": x402_trace,
+                    "merchant_checkout": body1,
+                    "request": req.model_dump(exclude={"payment_token"}),
+                }
+            )
+            saved = self.db.get_payment(pay_id)
+            assert saved is not None
+            return self._row_to_pay_response(saved, replayed=False)
+        else:
+            err_msg = f"Unexpected Merchant x402 status {st1}: {body1.get('detail') or body1}"
+            x402_trace.append({"step": "merchant_http_402", "ok": False, "status_code": st1, "detail": err_msg})
+            self.db.save_payment(
+                {
+                    "pay_id": pay_id,
+                    "idempotency_key": req.idempotency_key,
+                    "order_id": order_id,
+                    "cart_id": tok.cart_id,
+                    "mandate_id": tok.mandate_id,
+                    "guard_token_id": tok.token_id,
+                    "rec_id": rec_id,
+                    "payment_rail": "solana_x402_escrow",
+                    "amount_gel": tok.amount_gel,
+                    "amount_tetri": tok.amount_tetri,
+                    "amount_usdc": tok.amount_usdc,
+                    "status": "Failed",
+                    "tbc_mode": "solana_devnet_x402",
+                    "x402_trace": x402_trace,
+                    "bank_error_code": f"merchant_http_{st1}",
+                    "recovery_hint": err_msg,
+                    "request": req.model_dump(exclude={"payment_token"}),
+                }
+            )
+            saved = self.db.get_payment(pay_id)
+            assert saved is not None
+            return self._row_to_pay_response(saved, replayed=False)
+
+        # Step 2 of x402 V2: Execute delegated TransferChecked + SPL Memo (delegate keypair ONLY)
+        latest_audit_hash = await self.clients.get_latest_audit_hash()
+        exec_res = await self.solana_delegate.execute_delegated_x402_payment(
+            amount_usdc=amount_usdc,
+            pay_to_escrow_ata=pay_to_ata,
+            escrow_owner_pubkey=escrow_owner,
+            usdc_mint=usdc_mint,
+            order_id=order_id,
+            cart_hash=tok.cart_hash,
+            latest_audit_hash=latest_audit_hash,
+            amount_base_units=amount_raw,
+        )
+        if not exec_res.get("ok"):
+            reason = str(exec_res.get("reason") or "Solana delegate execution failed")
+            x402_trace.append({"step": "solana_transfer_checked_memo", "ok": False, "reason": reason})
+            self.db.save_payment(
+                {
+                    "pay_id": pay_id,
+                    "idempotency_key": req.idempotency_key,
+                    "order_id": order_id,
+                    "cart_id": tok.cart_id,
+                    "mandate_id": tok.mandate_id,
+                    "guard_token_id": tok.token_id,
+                    "rec_id": rec_id,
+                    "payment_rail": "solana_x402_escrow",
+                    "amount_gel": tok.amount_gel,
+                    "amount_tetri": tok.amount_tetri,
+                    "amount_usdc": amount_usdc,
+                    "status": "Failed",
+                    "tbc_mode": "solana_devnet_x402",
+                    "x402_trace": x402_trace,
+                    "bank_error_code": exec_res.get("error_code") or "solana_failed",
+                    "recovery_hint": f"{reason}. Zero USDC charged.",
+                    "request": req.model_dump(exclude={"payment_token"}),
+                }
+            )
+            self.db.append_event(pay_id, "solana_x402_failed", {"reason": reason})
+            saved = self.db.get_payment(pay_id)
+            assert saved is not None
+            return self._row_to_pay_response(saved, replayed=False)
+
+        tx_sig = str(exec_res["tx_sig"])
+        on_chain = bool(exec_res["on_chain"])
+        explorer_url = exec_res.get("explorer_url")
+        memo_text = str(exec_res["memo"])
+        x402_trace.append(
+            {
+                "step": "solana_transfer_checked_memo",
+                "ok": True,
+                "on_chain": on_chain,
+                "tx_sig": tx_sig,
+                "explorer_url": explorer_url,
+                "confirm_ms": exec_res.get("confirm_ms"),
+                "memo": memo_text,
+            }
+        )
+
+        # Step 3 of x402 V2: Submit PAYMENT-SIGNATURE to Merchant for 5-step verification
+        pay_sig_b64 = encode_x402_header(
+            {
+                "x402Version": 2,
+                "tx_sig": tx_sig,
+                "tx_b64": exec_res.get("tx_b64"),
+                "on_chain": on_chain,
+                "order_id": order_id,
+                "cart_hash": tok.cart_hash,
+                "memo": memo_text,
+            }
+        )
+        st2, hdr2, body2 = await self.clients.checkout_x402_step(
+            cart_id=tok.cart_id,
+            cart_hash=tok.cart_hash,
+            guard_token_id=tok.token_id,
+            idempotency_key=req.idempotency_key,
+            expected_usdc=amount_usdc,
+            gel_per_usd=tok.gel_per_usd,
+            order_id=order_id,
+            payment_signature=pay_sig_b64,
+        )
+        if st2 == 200:
+            status = "Succeeded"
+            recovery_hint = None
+            bank_error_code = None
+            x402_trace.append(
+                {
+                    "step": "merchant_5step_rpc_verify",
+                    "ok": True,
+                    "status_code": 200,
+                    "steps": body2.get("x402_verified_steps") or [],
+                    "payment_response_header": bool(hdr2.get("payment-response")),
+                }
+            )
+            mc_checkout = body2
+        else:
+            status = "Failed"
+            bank_error_code = "x402_merchant_verification_failed"
+            recovery_hint = str(body2.get("detail") or body2)
+            x402_trace.append(
+                {
+                    "step": "merchant_5step_rpc_verify",
+                    "ok": False,
+                    "status_code": st2,
+                    "detail": recovery_hint,
+                }
+            )
+            mc_checkout = body2
+
+        tbc_mode = "solana_devnet_x402" if on_chain else "solana_sim_x402"
+        self.db.save_payment(
+            {
+                "pay_id": pay_id,
+                "idempotency_key": req.idempotency_key,
+                "order_id": order_id,
+                "cart_id": tok.cart_id,
+                "mandate_id": tok.mandate_id,
+                "guard_token_id": tok.token_id,
+                "rec_id": rec_id,
+                "payment_rail": "solana_x402_escrow",
+                "amount_gel": tok.amount_gel,
+                "amount_tetri": tok.amount_tetri,
+                "amount_usdc": amount_usdc,
+                "status": status,
+                "tbc_mode": tbc_mode,
+                "tbc_transaction_id": tx_sig,
+                "tbc_rrn": memo_text[:32],
+                "solana_tx_sig": tx_sig,
+                "solana_explorer_url": explorer_url,
+                "solana_memo": memo_text,
+                "x402_trace": x402_trace,
+                "bank_error_code": bank_error_code,
+                "recovery_hint": recovery_hint,
+                "merchant_checkout": mc_checkout,
+                "request": req.model_dump(exclude={"payment_token"}),
+            }
+        )
+        self.db.append_event(
+            pay_id,
+            "guard_token_verified",
+            {"token_id": tok.token_id, "amount_gel": tok.amount_gel, "amount_usdc": amount_usdc},
+        )
+        self.db.append_event(
+            pay_id,
+            "solana_x402_settled" if status == "Succeeded" else "solana_x402_verify_failed",
+            {
+                "on_chain": on_chain,
+                "tx_sig": tx_sig,
+                "explorer_url": explorer_url,
+                "memo": memo_text,
+                "status": status,
+            },
+        )
+        saved = self.db.get_payment(pay_id)
+        assert saved is not None
+        return self._row_to_pay_response(saved, replayed=False)
+
     async def pay(self, req: PayRequest) -> PayResponse:
         # Step 1: Idempotency check (never double charge on retries)
         existing = self.db.get_payment_by_idempotency(req.idempotency_key)
@@ -173,13 +467,16 @@ class PaymentService:
             )
 
         tok = req.payment_token
-        if tok.payment_rail != "tbc_sandbox_gel":
+        if tok.payment_rail not in ("tbc_sandbox_gel", "solana_x402_escrow"):
             raise HTTPException(
                 status_code=400,
-                detail=f"Payment rail mismatch: expected 'tbc_sandbox_gel', got '{tok.payment_rail}'",
+                detail=f"Unsupported payment rail '{tok.payment_rail}'",
             )
 
         await self._verify_guard_payment_token(tok.model_dump())
+
+        if tok.payment_rail == "solana_x402_escrow":
+            return await self._execute_solana_x402_pay(req, tok)
 
         rec_id = req.rec_id or settings.default_rec_id
         card = self.db.get_card(rec_id)
@@ -234,8 +531,10 @@ class PaymentService:
                 "mandate_id": tok.mandate_id,
                 "guard_token_id": tok.token_id,
                 "rec_id": rec_id,
+                "payment_rail": "tbc_sandbox_gel",
                 "amount_gel": tok.amount_gel,
                 "amount_tetri": tok.amount_tetri,
+                "amount_usdc": tok.amount_usdc,
                 "status": status,
                 "tbc_mode": tbc_res["tbc_mode"],
                 "tbc_transaction_id": tbc_res.get("transaction_id"),
@@ -447,9 +746,16 @@ class PaymentService:
                 idempotent_replay=True,
                 status=existing["status"],
                 refunded_gel=float(existing["amount_gel"]),
+                refunded_usdc=(
+                    float(existing["refunded_usdc"])
+                    if existing.get("refunded_usdc") is not None
+                    else None
+                ),
                 remaining_refundable_gel=max(0.0, rem),
                 tbc_cancel_ref=existing["tbc_cancel_ref"],
                 tbc_mode=existing["tbc_mode"],
+                solana_tx_sig=existing.get("solana_tx_sig"),
+                solana_explorer_url=existing.get("solana_explorer_url"),
                 message=existing["message"],
             )
 
@@ -489,20 +795,56 @@ class PaymentService:
                 detail=f"Refund {refund_amount} GEL exceeds remaining refundable balance {remaining_before} GEL",
             )
 
-        tbc_cancel = await self.tbc.cancel_or_refund(
-            orig["pay_id"],
-            refund_amount,
-            float(orig["amount_gel"]),
-            order_id=orig["order_id"],
-            reverse_id=req.idempotency_key,
-            reason=req.reason,
-        )
+        refund_id = f"rfnd_{uuid.uuid4().hex[:12]}"
+        orig_rail = orig.get("payment_rail") or "tbc_sandbox_gel"
+        solana_tx_sig: str | None = None
+        solana_explorer_url: str | None = None
+        refunded_usdc: float | None = None
+
+        if orig_rail == "solana_x402_escrow":
+            if self.solana_refund_executor is None:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Solana escrow refund executor is not configured",
+                )
+            if abs(refund_amount - float(rtok.amount_gel)) <= 0.01:
+                refunded_usdc = round(float(rtok.amount_usdc), 6)
+            else:
+                refunded_usdc = round(
+                    float(rtok.amount_usdc) * (refund_amount / max(float(rtok.amount_gel), 0.01)),
+                    6,
+                )
+            latest_audit = await self.clients.get_latest_audit_hash()
+            sol_res = await self.solana_refund_executor(
+                amount_usdc=refunded_usdc,
+                order_id=orig["order_id"],
+                refund_id=refund_id,
+                latest_audit_hash=latest_audit,
+            )
+            solana_tx_sig = str(sol_res["tx_sig"])
+            solana_explorer_url = sol_res.get("explorer_url")
+            cancel_ref = solana_tx_sig
+            mode_label = "solana_devnet_x402" if sol_res.get("on_chain") else "solana_sim_x402"
+            msg = (
+                f"Solana Escrow USDC refund executed via {mode_label} "
+                f"({refunded_usdc:.4f} USDC / {refund_amount:.2f} GEL): {req.reason}"
+            )
+        else:
+            tbc_cancel = await self.tbc.cancel_or_refund(
+                orig["pay_id"],
+                refund_amount,
+                float(orig["amount_gel"]),
+                order_id=orig["order_id"],
+                reverse_id=req.idempotency_key,
+                reason=req.reason,
+            )
+            cancel_ref = tbc_cancel["cancel_ref"]
+            mode_label = tbc_cancel["tbc_mode"]
+            msg = f"Refund executed via {mode_label} ({refund_amount:.2f} GEL): {req.reason}"
+
         new_returned_total = round(already_returned + refund_amount, 2)
         remaining_after = max(0.0, round(float(orig["amount_gel"]) - new_returned_total, 2))
         new_pay_status = "Returned" if remaining_after <= 0.01 else "PartialReturned"
-
-        refund_id = f"rfnd_{uuid.uuid4().hex[:12]}"
-        msg = f"Refund executed via {tbc_cancel['tbc_mode']} ({refund_amount:.2f} GEL): {req.reason}"
 
         self.db.update_payment_status(
             orig["pay_id"],
@@ -517,21 +859,26 @@ class PaymentService:
                 "order_id": rtok.order_id,
                 "guard_refund_token_id": rtok.token_id,
                 "amount_gel": refund_amount,
+                "refunded_usdc": refunded_usdc,
                 "status": new_pay_status,
-                "tbc_cancel_ref": tbc_cancel["cancel_ref"],
-                "tbc_mode": tbc_cancel["tbc_mode"],
+                "tbc_cancel_ref": cancel_ref,
+                "tbc_mode": mode_label,
+                "solana_tx_sig": solana_tx_sig,
+                "solana_explorer_url": solana_explorer_url,
                 "message": msg,
             }
         )
         self.db.append_event(
             orig["pay_id"],
-            "tbc_refund_executed",
+            "solana_refund_executed" if orig_rail == "solana_x402_escrow" else "tbc_refund_executed",
             {
                 "refund_id": refund_id,
                 "amount_gel": refund_amount,
+                "refunded_usdc": refunded_usdc,
                 "guard_refund_token_id": rtok.token_id,
-                "cancel_ref": tbc_cancel["cancel_ref"],
-                "mode": tbc_cancel["tbc_mode"],
+                "cancel_ref": cancel_ref,
+                "solana_explorer_url": solana_explorer_url,
+                "mode": mode_label,
             },
         )
 
@@ -544,8 +891,11 @@ class PaymentService:
             idempotent_replay=False,
             status=new_pay_status,
             refunded_gel=refund_amount,
+            refunded_usdc=refunded_usdc,
             remaining_refundable_gel=remaining_after,
-            tbc_cancel_ref=tbc_cancel["cancel_ref"],
-            tbc_mode=tbc_cancel["tbc_mode"],
+            tbc_cancel_ref=cancel_ref,
+            tbc_mode=mode_label,
+            solana_tx_sig=solana_tx_sig,
+            solana_explorer_url=solana_explorer_url,
             message=msg,
         )

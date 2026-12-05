@@ -53,3 +53,9 @@ async def approve_delegate(req: ApproveDelegateRequest) -> dict[str, Any]:
 @router.post("/wallet/revoke")
 async def revoke_delegate() -> dict[str, Any]:
     return await service.revoke_delegate()
+
+
+@router.get("/escrow/target")
+async def escrow_target() -> dict[str, str | None]:
+    return service.delegate_view().get_escrow_target()
+

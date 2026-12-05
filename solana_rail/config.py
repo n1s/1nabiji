@@ -11,6 +11,9 @@ load_dotenv(ROOT_DIR / ".env")
 BASE_DIR = Path(__file__).resolve().parent
 
 
+CAIP2_SOLANA_DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
+
+
 @dataclass
 class SolanaSettings:
     mode: str = os.getenv("SOLANA_MODE", "devnet").strip().lower()

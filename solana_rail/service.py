@@ -21,8 +21,10 @@ from solana_rail.spl import (
     derive_associated_token_address,
     spl_approve,
     spl_initialize_mint2,
+    spl_memo,
     spl_mint_to,
     spl_revoke,
+    spl_transfer_checked,
     system_create_account,
     system_transfer,
 )
@@ -43,7 +45,7 @@ AuditHook = Callable[[str, str, str, dict[str, Any]], None]
 
 
 class SolanaFamilyWalletService:
-    """Solana Stage 9 Service: Daughter USD/USDC Family Wallet, SPL Approve, Emergency Freeze (Revoke).
+    """Solana Stage 9/10 Service: Daughter USD/USDC Family Wallet, SPL Approve/Revoke & Escrow Refunds.
 
     Architecture:
     - Holds `FamilyOwnerWallet` ONLY inside this Family Cabinet boundary.
@@ -106,16 +108,25 @@ class SolanaFamilyWalletService:
         if st.get("payment_delegate_pubkey") != self.delegate_store.delegate_address:
             st["payment_delegate_pubkey"] = self.delegate_store.delegate_address
             changed = True
+        if st.get("escrow_owner_pubkey") != self.escrow_keys.escrow_owner_address:
+            st["escrow_owner_pubkey"] = self.escrow_keys.escrow_owner_address
+            changed = True
         if settings.usdc_mint and not st.get("usdc_mint"):
             st["usdc_mint"] = settings.usdc_mint
             st["on_chain_mint_created"] = True
             changed = True
-        if st.get("usdc_mint") and not st.get("child_usdc_ata"):
+        if st.get("usdc_mint"):
             mint_pk = Pubkey.from_string(st["usdc_mint"])
-            st["child_usdc_ata"] = str(
-                derive_associated_token_address(self.family_wallet.owner_pubkey, mint_pk)
-            )
-            changed = True
+            if not st.get("child_usdc_ata"):
+                st["child_usdc_ata"] = str(
+                    derive_associated_token_address(self.family_wallet.owner_pubkey, mint_pk)
+                )
+                changed = True
+            if not st.get("escrow_usdc_ata"):
+                st["escrow_usdc_ata"] = str(
+                    derive_associated_token_address(self.escrow_keys.escrow_owner_pubkey, mint_pk)
+                )
+                changed = True
         st.setdefault("history", [])
         st.setdefault("sim_usdc_balance", 0.0)
         st.setdefault("sim_delegated_allowance_usdc", 0.0)
@@ -191,6 +202,8 @@ class SolanaFamilyWalletService:
             "rpc": rpc_health,
             "child_owner_pubkey": self.family_wallet.owner_address,
             "payment_delegate_pubkey": self.delegate_store.delegate_address,
+            "escrow_owner_pubkey": st.get("escrow_owner_pubkey") or self.escrow_keys.escrow_owner_address,
+            "escrow_usdc_ata": st.get("escrow_usdc_ata"),
             "escrow_signers": self.escrow_keys.public_addresses(self.family_wallet.owner_address),
             "usdc_mint": st.get("usdc_mint"),
             "child_usdc_ata": st.get("child_usdc_ata"),
@@ -209,8 +222,11 @@ class SolanaFamilyWalletService:
 
         mint_str = st.get("usdc_mint")
         ata_str = st.get("child_usdc_ata")
+        escrow_ata_str = st.get("escrow_usdc_ata")
+        escrow_owner_str = st.get("escrow_owner_pubkey") or self.escrow_keys.escrow_owner_address
         sol_balance = 0.0
         delegate_sol_balance = 0.0
+        escrow_usdc_balance = float(st.get("sim_escrow_usdc_balance", 0.0))
         usdc_balance = float(st.get("sim_usdc_balance", 0.0))
         delegated_allowance = float(st.get("sim_delegated_allowance_usdc", 0.0))
         delegate_active = bool(st.get("sim_delegate_active", False)) and delegated_allowance > 0.0
@@ -232,6 +248,10 @@ class SolanaFamilyWalletService:
                         )
                         delegate_active = is_our_del and delegated_allowance > 0.0
                         on_chain_synced = True
+                if st.get("on_chain_mint_created") and escrow_ata_str:
+                    e_acct = await self.rpc.get_parsed_token_account(escrow_ata_str)
+                    if e_acct.get("exists"):
+                        escrow_usdc_balance = float(e_acct["ui_amount"])
             except Exception:
                 pass
 
@@ -245,6 +265,9 @@ class SolanaFamilyWalletService:
             "child_owner_pubkey": self.family_wallet.owner_address,
             "child_usdc_ata": ata_str,
             "payment_delegate_pubkey": self.delegate_store.delegate_address,
+            "escrow_owner_pubkey": escrow_owner_str,
+            "escrow_usdc_ata": escrow_ata_str,
+            "escrow_usdc_balance": round(escrow_usdc_balance, 4),
             "usdc_mint": mint_str,
             "sol_balance": sol_balance,
             "delegate_sol_balance": delegate_sol_balance,
@@ -261,6 +284,7 @@ class SolanaFamilyWalletService:
             "payment_has_owner_private_key": self.delegate_store.has_owner_private_key,
             "owner_explorer_url": explorer_address_url(self.family_wallet.owner_address),
             "ata_explorer_url": explorer_address_url(ata_str),
+            "escrow_explorer_url": explorer_address_url(escrow_ata_str),
             "last_tx_sig": last_sig,
             "last_explorer_url": explorer_tx_url(last_sig) if last_on_chain and last_sig else None,
             "history": st.get("history") or [],
@@ -279,6 +303,35 @@ class SolanaFamilyWalletService:
                 if "429" not in msg and "airdrop" not in msg.lower():
                     return False, msg
         return False, "Devnet faucet rate-limited (429). Fund child_owner via https://faucet.solana.com/ or retry."
+
+    async def _gas_topup_instructions(self, owner_pk: Pubkey) -> list[Any]:
+        """Prepare tiny Devnet SOL gas transfers from child_owner -> delegate & escrow_vault."""
+        ixs: list[Any] = []
+        try:
+            owner_sol = await self.rpc.get_balance_sol(owner_pk)
+            if owner_sol <= 0.06:
+                return ixs
+            del_sol = await self.rpc.get_balance_sol(self.delegate_store.delegate_pubkey)
+            if del_sol < 0.008:
+                ixs.append(
+                    system_transfer(
+                        owner_pk,
+                        self.delegate_store.delegate_pubkey,
+                        20_000_000,  # 0.02 SOL
+                    )
+                )
+            esc_sol = await self.rpc.get_balance_sol(self.escrow_keys.escrow_owner_pubkey)
+            if esc_sol < 0.006:
+                ixs.append(
+                    system_transfer(
+                        owner_pk,
+                        self.escrow_keys.escrow_owner_pubkey,
+                        10_000_000,  # 0.01 SOL
+                    )
+                )
+        except Exception:
+            pass
+        return ixs
 
     async def bootstrap_and_fund(self, amount_usdc: float = 50.0) -> dict[str, Any]:
         """Daughter in US replenishes Devnet USDC wallet (creates test USDC mint/ATA if needed)."""
@@ -324,10 +377,20 @@ class SolanaFamilyWalletService:
                         mint_pk = Pubkey.from_string(mint_str)
 
                     child_ata = derive_associated_token_address(owner.pubkey(), mint_pk)
+                    escrow_ata = derive_associated_token_address(
+                        self.escrow_keys.escrow_owner_pubkey, mint_pk
+                    )
                     ixs.append(
                         create_associated_token_account_idempotent(
                             payer=owner.pubkey(),
                             owner=owner.pubkey(),
+                            mint=mint_pk,
+                        )
+                    )
+                    ixs.append(
+                        create_associated_token_account_idempotent(
+                            payer=owner.pubkey(),
+                            owner=self.escrow_keys.escrow_owner_pubkey,
                             mint=mint_pk,
                         )
                     )
@@ -339,19 +402,7 @@ class SolanaFamilyWalletService:
                             amount_base_units=base_units,
                         )
                     )
-
-                    # Also ensure payment_delegate has tiny SOL for gas (0.02 SOL) for Stage 10 transfers
-                    del_sol = await self.rpc.get_balance_sol(self.delegate_store.delegate_pubkey)
-                    if del_sol < 0.01:
-                        owner_sol = await self.rpc.get_balance_sol(owner.pubkey())
-                        if owner_sol > 0.08:
-                            ixs.append(
-                                system_transfer(
-                                    owner.pubkey(),
-                                    self.delegate_store.delegate_pubkey,
-                                    20_000_000,
-                                )
-                            )
+                    ixs.extend(await self._gas_topup_instructions(owner.pubkey()))
 
                     bh = await self.rpc.get_latest_blockhash()
                     tx = Transaction.new_signed_with_payer(ixs, owner.pubkey(), signers, bh)
@@ -359,6 +410,8 @@ class SolanaFamilyWalletService:
 
                     st["usdc_mint"] = mint_str
                     st["child_usdc_ata"] = str(child_ata)
+                    st["escrow_owner_pubkey"] = self.escrow_keys.escrow_owner_address
+                    st["escrow_usdc_ata"] = str(escrow_ata)
                     st["on_chain_mint_created"] = True
                     st["sim_usdc_balance"] = round(
                         float(st.get("sim_usdc_balance", 0.0)) + amount_usdc, 6
@@ -400,8 +453,11 @@ class SolanaFamilyWalletService:
             else Keypair().pubkey()
         )
         child_ata = derive_associated_token_address(self.family_wallet.owner_pubkey, mint_pk)
+        escrow_ata = derive_associated_token_address(self.escrow_keys.escrow_owner_pubkey, mint_pk)
         st["usdc_mint"] = str(mint_pk)
         st["child_usdc_ata"] = str(child_ata)
+        st["escrow_owner_pubkey"] = self.escrow_keys.escrow_owner_address
+        st["escrow_usdc_ata"] = str(escrow_ata)
         st["sim_usdc_balance"] = round(float(st.get("sim_usdc_balance", 0.0)) + amount_usdc, 6)
         sim_sig = f"sim_mint_{uuid.uuid4().hex[:24]}"
         self._append_history(
@@ -433,7 +489,12 @@ class SolanaFamilyWalletService:
             st = self._load_state()
 
         owner = self.family_wallet.owner_keypair
+        mint_pk = Pubkey.from_string(st["usdc_mint"])
         child_ata = Pubkey.from_string(st["child_usdc_ata"])
+        escrow_ata = derive_associated_token_address(self.escrow_keys.escrow_owner_pubkey, mint_pk)
+        st["escrow_owner_pubkey"] = self.escrow_keys.escrow_owner_address
+        st["escrow_usdc_ata"] = str(escrow_ata)
+
         base_units = int(round(amount_usdc * (10 ** settings.usdc_decimals)))
         ix = spl_approve(
             source_ata=child_ata,
@@ -449,8 +510,9 @@ class SolanaFamilyWalletService:
 
         if self.mode != "sim" and st.get("on_chain_mint_created"):
             try:
+                ixs = [ix] + await self._gas_topup_instructions(owner.pubkey())
                 bh = await self.rpc.get_latest_blockhash()
-                tx = Transaction.new_signed_with_payer([ix], owner.pubkey(), [owner], bh)
+                tx = Transaction.new_signed_with_payer(ixs, owner.pubkey(), [owner], bh)
                 tx_sig, confirm_ms = await self.rpc.send_and_confirm(bytes(tx))
                 on_chain_done = True
             except Exception as exc:
@@ -513,6 +575,9 @@ class SolanaFamilyWalletService:
             st["usdc_mint"] = str(mint_pk)
             st["child_usdc_ata"] = str(
                 derive_associated_token_address(self.family_wallet.owner_pubkey, mint_pk)
+            )
+            st["escrow_usdc_ata"] = str(
+                derive_associated_token_address(self.escrow_keys.escrow_owner_pubkey, mint_pk)
             )
 
         owner = self.family_wallet.owner_keypair
@@ -582,3 +647,127 @@ class SolanaFamilyWalletService:
             "fallback_reason": None if on_chain_done else err_note,
             "wallet": await self.get_wallet_status(),
         }
+
+    async def execute_escrow_refund(
+        self,
+        *,
+        amount_usdc: float,
+        order_id: str,
+        refund_id: str,
+        latest_audit_hash: str = "genesis",
+    ) -> dict[str, Any]:
+        """Refund USDC from Escrow Vault back to Daughter's ATA on Solana Devnet."""
+        if amount_usdc <= 0:
+            raise ValueError("amount_usdc must be positive")
+        st = self._load_state()
+        mint_str = st.get("usdc_mint")
+        child_ata_str = st.get("child_usdc_ata")
+        escrow_ata_str = st.get("escrow_usdc_ata")
+        if not mint_str or not child_ata_str or not escrow_ata_str:
+            raise ValueError("Solana mint / ATAs not initialized")
+
+        mint_pk = Pubkey.from_string(mint_str)
+        child_ata = Pubkey.from_string(child_ata_str)
+        escrow_ata = Pubkey.from_string(escrow_ata_str)
+        escrow_kp = self.escrow_keys.escrow_vault_keypair
+        raw_units = int(round(float(amount_usdc) * (10 ** settings.usdc_decimals)))
+        memo_text = f"refund|{order_id}|{refund_id}|{latest_audit_hash[:16]}"
+
+        ixs = [
+            create_associated_token_account_idempotent(
+                payer=escrow_kp.pubkey(),
+                owner=self.family_wallet.owner_pubkey,
+                mint=mint_pk,
+            ),
+            spl_transfer_checked(
+                source_ata=escrow_ata,
+                mint=mint_pk,
+                dest_ata=child_ata,
+                authority=escrow_kp.pubkey(),
+                amount_base_units=raw_units,
+                decimals=settings.usdc_decimals,
+            ),
+            spl_memo(memo_text, signer=escrow_kp.pubkey()),
+        ]
+
+        on_chain_done = False
+        tx_sig: str | None = None
+        confirm_ms: int | None = None
+        err_note: str | None = None
+
+        if self.mode != "sim" and st.get("on_chain_mint_created"):
+            try:
+                esc_sol = await self.rpc.get_balance_sol(escrow_kp.pubkey())
+                if esc_sol < 0.005:
+                    owner_sol = await self.rpc.get_balance_sol(self.family_wallet.owner_pubkey)
+                    if owner_sol > 0.05:
+                        owner = self.family_wallet.owner_keypair
+                        bh0 = await self.rpc.get_latest_blockhash()
+                        fund_tx = Transaction.new_signed_with_payer(
+                            [system_transfer(owner.pubkey(), escrow_kp.pubkey(), 10_000_000)],
+                            owner.pubkey(),
+                            [owner],
+                            bh0,
+                        )
+                        await self.rpc.send_and_confirm(bytes(fund_tx))
+
+                bh = await self.rpc.get_latest_blockhash()
+                tx = Transaction.new_signed_with_payer(ixs, escrow_kp.pubkey(), [escrow_kp], bh)
+                tx_sig, confirm_ms = await self.rpc.send_and_confirm(bytes(tx))
+                on_chain_done = True
+            except Exception as exc:
+                err_note = str(exc)
+        else:
+            err_note = "sim_mode"
+
+        if not on_chain_done:
+            from solders.hash import Hash
+
+            t0 = time.monotonic()
+            offline_tx = Transaction.new_signed_with_payer(
+                ixs, escrow_kp.pubkey(), [escrow_kp], Hash.default()
+            )
+            tx_sig = f"sim_{offline_tx.signatures[0]}"
+            confirm_ms = max(1, int((time.monotonic() - t0) * 1000))
+
+        st["sim_usdc_balance"] = round(float(st.get("sim_usdc_balance", 0.0)) + float(amount_usdc), 6)
+        st["sim_escrow_usdc_balance"] = max(
+            0.0, round(float(st.get("sim_escrow_usdc_balance", 0.0)) - float(amount_usdc), 6)
+        )
+        entry = self._append_history(
+            st,
+            action="solana_x402_refund",
+            amount_usdc=amount_usdc,
+            tx_sig=tx_sig,
+            on_chain=on_chain_done,
+            confirm_ms=confirm_ms,
+            note=f"Escrow USDC refund -> Daughter ({order_id})"
+            if on_chain_done
+            else f"Local signed Escrow refund ({err_note})",
+        )
+        self._save_state(st)
+        if self.audit_hook:
+            self.audit_hook(
+                "escrow_vault",
+                "solana_x402_refund",
+                "RETURNED",
+                {
+                    "order_id": order_id,
+                    "refund_id": refund_id,
+                    "amount_usdc": round(float(amount_usdc), 6),
+                    "tx_sig": tx_sig,
+                    "on_chain": on_chain_done,
+                    "explorer_url": entry["explorer_url"],
+                },
+            )
+        return {
+            "ok": True,
+            "on_chain": on_chain_done,
+            "tx_sig": tx_sig,
+            "explorer_url": entry["explorer_url"],
+            "confirm_ms": confirm_ms,
+            "refunded_usdc": round(float(amount_usdc), 6),
+            "memo": memo_text,
+            "fallback_reason": None if on_chain_done else err_note,
+        }
+

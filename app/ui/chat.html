@@ -162,6 +162,7 @@
   <div class="nav">
     <span id="llmBadge" class="badge">LLM: checking...</span>
     <span id="mandateBadge" class="badge warn">Mandate: auto</span>
+    <span id="solWalletBadge" class="badge">Solana: checking...</span>
     <a href="/chat" class="active">/chat (მშობელი)</a>
     <a href="/approve">/approve (ოჯახი)</a>
     <a href="/store/ui">Store</a>
@@ -195,18 +196,28 @@
     </div>
 
     <div class="row">
-      <div style="flex:1; min-width:160px;">
-        <label style="font-size:12px;color:var(--muted);">AP2 Mandate ID (from /approve)</label>
-        <input id="mandateIdInput" placeholder="auto-create or paste ap2_..." />
+      <div style="flex:1.2; min-width:190px;">
+        <label style="font-size:12px;color:var(--muted);">Payment Rail (გადახდის არხი)</label>
+        <select id="preferredRail">
+          <option value="solana_x402_escrow" selected>⚡ Solana Devnet USDC (x402 Escrow)</option>
+          <option value="tbc_sandbox_gel">💳 Flitt / TBC GEL Sandbox</option>
+        </select>
       </div>
-      <div style="flex:1; min-width:160px;">
+      <div style="flex:1.2; min-width:190px;">
+        <label style="font-size:12px;color:var(--muted);">AP2 Mandate ID (from /approve)</label>
+        <div style="display:flex;gap:6px;">
+          <input id="mandateIdInput" placeholder="auto-create or paste ap2_..." />
+          <button class="green" style="white-space:nowrap;padding:8px 10px;font-size:12px;" onclick="createQuickSolanaMandate()" title="Create new Solana x402 AP2 Mandate">⚡ Solana Mandate</button>
+        </div>
+      </div>
+      <div style="flex:1; min-width:150px;">
         <label style="font-size:12px;color:var(--muted);">Checkout Mode</label>
         <select id="checkoutMode">
           <option value="recurring">Flitt Recurring / Sandbox Card</option>
           <option value="hosted_url">Flitt Hosted Checkout URL</option>
         </select>
       </div>
-      <div style="flex:1; min-width:160px;">
+      <div style="flex:1; min-width:150px;">
         <label style="font-size:12px;color:var(--muted);">Simulate Bank Decline (Demo #5)</label>
         <select id="simBankErr">
           <option value="none">none (Normal)</option>
@@ -218,8 +229,9 @@
   </div>
 
   <div class="card">
-    <h2>2. მიმდინარე კალათა და Policy სტატუსი</h2>
+    <h2>2. მიმდინარე კალათა, Policy და x402 Trace</h2>
     <div id="basketBox" class="basket-box">კალათა ჯერ ცარიელია.</div>
+    <div id="x402TraceBox" class="basket-box" style="display:none;font-size:12px;"></div>
     <div class="row">
       <button id="confirmBtn" class="green" onclick="confirmBasket()" disabled>✅ დიახ — დადასტურება და გადახდა (Policy)</button>
       <button class="ghost" onclick="resetSession()">🔄 ახალი სესია</button>
@@ -262,6 +274,51 @@ function syncMandateBadge() {
   }
 }
 
+async function refreshSolanaBadge() {
+  try {
+    const sr = await fetch("/solana/wallet/status");
+    if (!sr.ok) return;
+    const sd = await sr.json();
+    const sb = document.getElementById("solWalletBadge");
+    if (sd.delegate_active) {
+      sb.textContent = `Solana: ${Number(sd.usdc_balance || 0).toFixed(2)} USDC (Allow ${Number(sd.delegated_allowance_usdc || 0).toFixed(2)})`;
+      sb.className = "badge ok";
+    } else {
+      sb.textContent = `Solana: FROZEN (${Number(sd.usdc_balance || 0).toFixed(2)} USDC)`;
+      sb.className = "badge err";
+    }
+  } catch (e) {}
+}
+
+async function createQuickSolanaMandate() {
+  try {
+    const r = await fetch("/guard/mandates", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        principal: "child_abroad_nika",
+        beneficiary: "parent_tbilisi_nino",
+        payment_rail: "solana_x402_escrow",
+        daily_limit_gel: 60.0,
+        per_order_auto_limit_gel: 40.0,
+        auto_refund_limit_gel: 25.0,
+        max_orders_per_day: 5,
+        delivery_address: "Tbilisi, Rustaveli Ave 12",
+      }),
+    });
+    const d = await r.json();
+    if (d.mandate_id) {
+      document.getElementById("mandateIdInput").value = d.mandate_id;
+      document.getElementById("preferredRail").value = "solana_x402_escrow";
+      localStorage.setItem("zaricart_mandate_id", d.mandate_id);
+      syncMandateBadge();
+      appendMsg("agent", `⚡ შეიქმნა ახალი Solana x402 მანდატი: ${d.mandate_id} (ლიმიტი: 40/60 ₾).`);
+    }
+  } catch (e) {
+    alert("Failed to create Solana mandate: " + e);
+  }
+}
+
 async function loadHealth() {
   try {
     const r = await fetch("/agent/health");
@@ -271,6 +328,7 @@ async function loadHealth() {
     b.className = "badge " + (d.llm_configured ? "ok" : "warn");
   } catch (e) {}
   syncMandateBadge();
+  refreshSolanaBadge();
 }
 
 function appendMsg(role, text, meta) {
@@ -288,6 +346,39 @@ function appendMsg(role, text, meta) {
   box.scrollTop = box.scrollHeight;
 }
 
+function renderX402Trace(data) {
+  const box = document.getElementById("x402TraceBox");
+  const steps = data.x402_trace || [];
+  if (!steps.length) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+  const labels = {
+    guard_ed25519_token: "1. Guard Ed25519 PaymentToken (NBG FX)",
+    merchant_http_402: "2. Merchant HTTP 402 + PAYMENT-REQUIRED",
+    solana_transfer_checked_memo: "3. Solana Devnet TransferChecked + SPL Memo",
+    merchant_5step_rpc_verify: "4. Merchant 5-Step RPC Verify → HTTP 200",
+  };
+  const rows = steps.map(s => {
+    const icon = s.ok ? "✅" : "❌";
+    const title = labels[s.step] || s.step;
+    const extra = [
+      s.amount_usdc != null ? `${Number(s.amount_usdc).toFixed(4)} USDC` : null,
+      s.network ? s.network : null,
+      s.tx_sig ? `TX: <code>${String(s.tx_sig).slice(0, 18)}…</code>` : null,
+      s.memo ? `Memo: <code>${s.memo}</code>` : null,
+      s.error ? `<span style="color:#fca5a5">${s.error}</span>` : null,
+    ].filter(Boolean).join(" • ");
+    return `<div style="padding:4px 0;border-bottom:1px solid #1e2948;">${icon} <b>${title}</b>${extra ? `<div style="color:var(--muted);font-size:11px;margin-left:18px;">${extra}</div>` : ""}</div>`;
+  }).join("");
+  const expLink = data.solana_explorer_url
+    ? `<div style="margin-top:6px;"><a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">🔗 Solana Devnet Explorer ↗</a></div>`
+    : "";
+  box.style.display = "block";
+  box.innerHTML = `<div style="font-weight:700;color:var(--accent);margin-bottom:4px;">⚡ x402 V2 Settlement Trace</div>${rows}${expLink}`;
+}
+
 function renderBasket(data) {
   const box = document.getElementById("basketBox");
   const btn = document.getElementById("confirmBtn");
@@ -295,6 +386,7 @@ function renderBasket(data) {
     localStorage.setItem("zaricart_mandate_id", data.mandate_id);
     syncMandateBadge();
   }
+  renderX402Trace(data);
   if (!data.basket) {
     box.innerHTML = data.quarantine_flagged_count
       ? `<span class="badge err">🛡️ Quarantine blocked ${data.quarantine_flagged_count} unsafe item(s)</span>`
@@ -309,9 +401,12 @@ function renderBasket(data) {
   let statusHtml = "";
   if (data.policy_decision) {
     statusHtml = `<div style="margin-top:8px;">Policy: <b>${data.policy_decision}</b>`
+      + (data.payment_rail ? ` • Rail: <code>${data.payment_rail}</code>` : "")
       + (data.payment_status ? ` • Payment: <b>${data.payment_status}</b>` : "")
+      + (data.amount_usdc != null ? ` • <b>${Number(data.amount_usdc).toFixed(4)} USDC</b>` : "")
       + (data.hitl_request_id ? ` • HITL: <code>${data.hitl_request_id}</code> (<a href="/approve" style="color:#38bdf8">Open /approve</a>)` : "")
       + (data.checkout_url ? ` • <a href="${data.checkout_url}" target="_blank" style="color:#86efac">Open Flitt Checkout ↗</a>` : "")
+      + (data.solana_explorer_url ? ` • <a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Devnet Explorer ↗</a>` : "")
       + `</div>`;
   }
   if (data.order_id) document.getElementById("refOrderId").value = data.order_id;
@@ -338,6 +433,7 @@ async function sendMessage(confirmIntent) {
     message: msg,
     language: "auto",
     mandate_id: getMandateId() || null,
+    preferred_rail: document.getElementById("preferredRail").value,
     confirm_intent: confirmIntent,
     checkout_mode: document.getElementById("checkoutMode").value,
     simulate_bank_error: document.getElementById("simBankErr").value,
@@ -352,10 +448,13 @@ async function sendMessage(confirmIntent) {
   const metaParts = [
     `model: ${data.model}`,
     data.policy_decision ? `policy: ${data.policy_decision}` : null,
+    data.payment_rail ? `rail: ${data.payment_rail}` : null,
+    data.solana_explorer_url ? `<a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Explorer ↗</a>` : null,
     data.quarantine_flagged_count ? `quarantine_blocked: ${data.quarantine_flagged_count}` : null,
   ].filter(Boolean).join(" • ");
   appendMsg("agent", lastReplyKa + (data.reply_en && data.reply_en !== lastReplyKa ? `\n(${data.reply_en})` : ""), metaParts);
   renderBasket(data);
+  refreshSolanaBadge();
 }
 
 function quickSend(txt) {
@@ -371,6 +470,7 @@ function resetSession() {
   sessionId = "senior_" + Math.random().toString(36).slice(2, 8);
   lastBasket = null;
   document.getElementById("basketBox").textContent = "კალათა ჯერ ცარიელია.";
+  document.getElementById("x402TraceBox").style.display = "none";
   document.getElementById("confirmBtn").disabled = true;
   appendMsg("agent", "ახალი სესია დაწყებულია (" + sessionId + ").");
 }

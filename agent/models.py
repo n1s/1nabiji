@@ -45,6 +45,7 @@ class AgentChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     language: Literal["auto", "ka", "ru", "en"] = "auto"
     mandate_id: str | None = None
+    preferred_rail: Literal["tbc_sandbox_gel", "solana_x402_escrow"] | None = None
     delivery_address: str = "Tbilisi, Rustaveli Ave 12"
     confirm_intent: bool = False
     checkout_mode: Literal["recurring", "hosted_url"] = "recurring"
@@ -94,7 +95,12 @@ class AgentChatResponse(BaseModel):
     pay_id: str | None = None
     order_id: str | None = None
     payment_status: str | None = None
+    payment_rail: str | None = None
+    amount_usdc: float | None = None
     checkout_url: str | None = None
+    solana_tx_sig: str | None = None
+    solana_explorer_url: str | None = None
+    x402_trace: list[dict[str, Any]] = Field(default_factory=list)
     quarantine_flagged_count: int = 0
     quarantine_events: list[dict[str, Any]] = Field(default_factory=list)
     tool_trace: list[dict[str, Any]] = Field(default_factory=list)

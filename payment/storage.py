@@ -92,6 +92,26 @@ class PaymentDatabase:
             pay_cols = {r["name"] for r in conn.execute("PRAGMA table_info(payments)").fetchall()}
             if "checkout_url" not in pay_cols:
                 conn.execute("ALTER TABLE payments ADD COLUMN checkout_url TEXT")
+            for col_name, col_type in (
+                ("payment_rail", "TEXT"),
+                ("amount_usdc", "REAL"),
+                ("solana_tx_sig", "TEXT"),
+                ("solana_explorer_url", "TEXT"),
+                ("solana_memo", "TEXT"),
+                ("x402_trace_json", "TEXT"),
+            ):
+                if col_name not in pay_cols:
+                    conn.execute(f"ALTER TABLE payments ADD COLUMN {col_name} {col_type}")
+
+            refund_cols = {r["name"] for r in conn.execute("PRAGMA table_info(refunds)").fetchall()}
+            for col_name, col_type in (
+                ("solana_tx_sig", "TEXT"),
+                ("solana_explorer_url", "TEXT"),
+                ("refunded_usdc", "REAL"),
+            ):
+                if col_name not in refund_cols:
+                    conn.execute(f"ALTER TABLE refunds ADD COLUMN {col_name} {col_type}")
+
             card_cols = {r["name"] for r in conn.execute("PRAGMA table_info(recurring_cards)").fetchall()}
             if "flitt_rectoken" not in card_cols:
                 conn.execute("ALTER TABLE recurring_cards ADD COLUMN flitt_rectoken TEXT")
@@ -203,11 +223,12 @@ class PaymentDatabase:
                 """
                 INSERT INTO payments (
                     pay_id, idempotency_key, order_id, cart_id, mandate_id, guard_token_id,
-                    rec_id, amount_gel, amount_tetri, status, returned_gel, tbc_mode,
-                    tbc_transaction_id, tbc_rrn, checkout_url, bank_error_code, recovery_hint,
-                    callback_received, poll_count, merchant_checkout_json, request_json,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    rec_id, payment_rail, amount_gel, amount_tetri, amount_usdc, status,
+                    returned_gel, tbc_mode, tbc_transaction_id, tbc_rrn, checkout_url,
+                    solana_tx_sig, solana_explorer_url, solana_memo, x402_trace_json,
+                    bank_error_code, recovery_hint, callback_received, poll_count,
+                    merchant_checkout_json, request_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec["pay_id"],
@@ -217,14 +238,22 @@ class PaymentDatabase:
                     rec["mandate_id"],
                     rec["guard_token_id"],
                     rec["rec_id"],
+                    rec.get("payment_rail", "tbc_sandbox_gel"),
                     rec["amount_gel"],
                     rec["amount_tetri"],
+                    rec.get("amount_usdc"),
                     rec["status"],
                     rec.get("returned_gel", 0.0),
                     rec["tbc_mode"],
                     rec.get("tbc_transaction_id"),
                     rec.get("tbc_rrn"),
                     rec.get("checkout_url"),
+                    rec.get("solana_tx_sig"),
+                    rec.get("solana_explorer_url"),
+                    rec.get("solana_memo"),
+                    json.dumps(rec["x402_trace"], ensure_ascii=False)
+                    if rec.get("x402_trace") is not None
+                    else None,
                     rec.get("bank_error_code"),
                     rec.get("recovery_hint"),
                     1 if rec.get("callback_received") else 0,
@@ -313,9 +342,9 @@ class PaymentDatabase:
                 """
                 INSERT INTO refunds (
                     refund_id, idempotency_key, original_pay_id, order_id,
-                    guard_refund_token_id, amount_gel, status, tbc_cancel_ref,
-                    tbc_mode, message, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    guard_refund_token_id, amount_gel, refunded_usdc, status, tbc_cancel_ref,
+                    tbc_mode, solana_tx_sig, solana_explorer_url, message, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec["refund_id"],
@@ -324,9 +353,12 @@ class PaymentDatabase:
                     rec["order_id"],
                     rec["guard_refund_token_id"],
                     rec["amount_gel"],
+                    rec.get("refunded_usdc"),
                     rec["status"],
                     rec["tbc_cancel_ref"],
                     rec["tbc_mode"],
+                    rec.get("solana_tx_sig"),
+                    rec.get("solana_explorer_url"),
                     rec["message"],
                     _now_iso(),
                 ),

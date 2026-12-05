@@ -84,15 +84,46 @@ def _sign_mandate(payload: dict[str, Any]) -> str:
     ).hexdigest()
 
 
+class X402PaymentRequiredError(Exception):
+    """Raised when x402 checkout requires a Solana PAYMENT-SIGNATURE (HTTP 402)."""
+
+    def __init__(
+        self,
+        *,
+        payment_required: dict[str, Any],
+        header_b64: str,
+        order_id: str,
+    ) -> None:
+        super().__init__("Payment Required (x402 V2 Solana USDC)")
+        self.payment_required = payment_required
+        self.header_b64 = header_b64
+        self.order_id = order_id
+
+
+class X402VerificationError(Exception):
+    """Raised when one of the 5 x402 on-chain verification steps fails."""
+
+    def __init__(self, reason: str, status_code: int = 402) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.status_code = status_code
+
+
 class UCPService:
-    """Backend UCP layer: store comparison, create_cart, Cart Mandate, /ucp/checkout, delivery."""
+    """Backend UCP layer: store comparison, create_cart, Cart Mandate, /ucp/checkout (incl. x402), delivery."""
 
     def __init__(self, wolt: WoltClient, cache: JsonDiskCache) -> None:
+        from solana_rail.x402 import X402OnChainVerifier
+
         self.wolt = wolt
         self.cache = cache
         self._carts: dict[str, CartMandate] = {}
         self._orders: dict[str, UCPCheckoutResponse] = {}
         self._idempotency: dict[str, str] = {}
+        self._pending_x402_orders: dict[str, dict[str, Any]] = {}
+        self._x402_responses: dict[str, str] = {}
+        self.x402_verifier = X402OnChainVerifier()
+        self.escrow_target_provider: Any = None
         self._malicious_index: dict[str, ProductItem] = {
             it.item_id: it for it in build_malicious_items("grocery")
         }
@@ -465,11 +496,23 @@ class UCPService:
             items=lines,
         )
 
-    async def checkout(self, req: UCPCheckoutRequest) -> UCPCheckoutResponse:
+    def _resolve_escrow_target(self) -> dict[str, str | None]:
+        if self.escrow_target_provider is not None:
+            return self.escrow_target_provider()
+        from solana_rail.delegate_view import PaymentDelegateView
+
+        return PaymentDelegateView().get_escrow_target()
+
+    async def checkout_with_x402(
+        self,
+        req: UCPCheckoutRequest,
+        payment_signature_header: str | None = None,
+    ) -> tuple[UCPCheckoutResponse, str | None]:
         idem_key = req.idempotency_key or f"idem_{req.cart_id}"
         if idem_key in self._idempotency:
             existing_order = self._orders[self._idempotency[idem_key]]
-            return existing_order.model_copy(update={"idempotent_replay": True})
+            resp_hdr = self._x402_responses.get(existing_order.order_id)
+            return existing_order.model_copy(update={"idempotent_replay": True}), resp_hdr
 
         cart = self._carts.get(req.cart_id)
         if not cart:
@@ -480,8 +523,106 @@ class UCPService:
             raise ValueError("Cart Mandate expired")
 
         m_cfg = CANONICAL_MERCHANTS.get(cart.merchant_id, {})
-        order_id = f"ord_{uuid.uuid4().hex[:12]}"
         now_iso = _now_utc().isoformat()
+
+        amount_usdc: float | None = None
+        solana_tx_sig: str | None = None
+        solana_explorer_url: str | None = None
+        solana_memo: str | None = None
+        x402_verified_steps: list[dict[str, Any]] = []
+        payment_resp_b64: str | None = None
+
+        if req.payment_rail == "solana_x402_escrow":
+            from solana_rail.x402 import build_payment_required_payload, encode_x402_header
+
+            pending_key = f"{cart.cart_id}:{idem_key}"
+            pending = self._pending_x402_orders.get(pending_key)
+            order_id = (
+                pending["order_id"]
+                if pending
+                else (req.order_id or f"ord_{uuid.uuid4().hex[:12]}")
+            )
+            target = self._resolve_escrow_target()
+            usdc_mint = str((pending or {}).get("usdc_mint") or target.get("usdc_mint") or "")
+            escrow_ata = str((pending or {}).get("escrow_ata") or target.get("escrow_usdc_ata") or "")
+            escrow_owner = str((pending or {}).get("escrow_owner") or target.get("escrow_owner") or "")
+            if not usdc_mint or not escrow_ata or not escrow_owner:
+                raise ValueError(
+                    "Solana USDC mint / Escrow ATA not initialized yet (Replenish / Approve USDC first)"
+                )
+
+            gel_per_usd = float(req.gel_per_usd or 2.60)
+            amount_usdc = (
+                float(pending["amount_usdc"])
+                if pending
+                else round(
+                    float(req.expected_usdc)
+                    if req.expected_usdc is not None
+                    else (cart.total_gel / max(gel_per_usd, 0.01)),
+                    6,
+                )
+            )
+            required_amount_raw = int(round(amount_usdc * 1_000_000))
+
+            if not payment_signature_header:
+                pr_payload = build_payment_required_payload(
+                    order_id=order_id,
+                    cart_id=cart.cart_id,
+                    cart_hash=cart.cart_hash,
+                    amount_gel=cart.total_gel,
+                    amount_usdc=amount_usdc,
+                    usdc_mint=usdc_mint,
+                    escrow_ata=escrow_ata,
+                    escrow_owner=escrow_owner,
+                )
+                pr_b64 = encode_x402_header(pr_payload)
+                self._pending_x402_orders[pending_key] = {
+                    "order_id": order_id,
+                    "amount_usdc": amount_usdc,
+                    "usdc_mint": usdc_mint,
+                    "escrow_ata": escrow_ata,
+                    "escrow_owner": escrow_owner,
+                    "payment_required": pr_payload,
+                }
+                raise X402PaymentRequiredError(
+                    payment_required=pr_payload,
+                    header_b64=pr_b64,
+                    order_id=order_id,
+                )
+
+            try:
+                ver = await self.x402_verifier.verify_payment_signature(
+                    payment_signature_header=payment_signature_header,
+                    expected_order_id=order_id,
+                    expected_cart_hash=cart.cart_hash,
+                    expected_mint=usdc_mint,
+                    expected_escrow_ata=escrow_ata,
+                    required_amount_raw=required_amount_raw,
+                )
+            except ValueError as exc:
+                raise X402VerificationError(str(exc), status_code=402) from exc
+
+            solana_tx_sig = ver["tx_sig"]
+            solana_explorer_url = ver["explorer_url"]
+            solana_memo = ver["memo"]
+            x402_verified_steps = ver["steps"]
+            self._pending_x402_orders.pop(pending_key, None)
+
+            payment_resp_b64 = encode_x402_header(
+                {
+                    "x402Version": 2,
+                    "verified": True,
+                    "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+                    "orderId": order_id,
+                    "txSig": solana_tx_sig,
+                    "explorerUrl": solana_explorer_url,
+                    "steps": len(x402_verified_steps),
+                }
+            )
+            self._x402_responses[order_id] = payment_resp_b64
+        else:
+            order_id = req.order_id or f"ord_{uuid.uuid4().hex[:12]}"
+
         order = UCPCheckoutResponse(
             order_id=order_id,
             cart_id=cart.cart_id,
@@ -494,21 +635,34 @@ class UCPService:
             currency=cart.currency,
             total_tetri=cart.total_tetri,
             total_gel=cart.total_gel,
+            amount_usdc=amount_usdc,
             cart_hash=cart.cart_hash,
             delivery_address=cart.delivery_address,
             eta_minutes=m_cfg.get("eta_minutes", 35),
             idempotency_key=idem_key,
             idempotent_replay=False,
+            solana_tx_sig=solana_tx_sig,
+            solana_explorer_url=solana_explorer_url,
+            solana_memo=solana_memo,
+            x402_verified_steps=x402_verified_steps,
             timeline=[
                 DeliveryEvent(
                     status="confirmed",
                     timestamp=now_iso,
-                    message=f"UCP order confirmed via {req.payment_rail}",
+                    message=(
+                        f"UCP x402 order confirmed via Solana Devnet (5/5 RPC checks, tx={solana_tx_sig[:12]}...)"
+                        if req.payment_rail == "solana_x402_escrow" and solana_tx_sig
+                        else f"UCP order confirmed via {req.payment_rail}"
+                    ),
                 )
             ],
         )
         self._orders[order_id] = order
         self._idempotency[idem_key] = order_id
+        return order, payment_resp_b64
+
+    async def checkout(self, req: UCPCheckoutRequest) -> UCPCheckoutResponse:
+        order, _ = await self.checkout_with_x402(req)
         return order
 
     def get_order(self, order_id: str) -> UCPCheckoutResponse | None:

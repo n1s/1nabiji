@@ -331,20 +331,24 @@ class ShoppingPlannerAgent:
             st.delivery_address = req.delivery_address
         return st
 
-    async def _ensure_mandate(self, st: AgentSessionState) -> str:
+    async def _ensure_mandate(
+        self, st: AgentSessionState, preferred_rail: str | None = None
+    ) -> str:
         if st.mandate_id:
             existing = await self.clients.get_mandate(st.mandate_id)
             if existing:
-                return st.mandate_id
+                if not preferred_rail or existing.get("payment_rail") == preferred_rail:
+                    return st.mandate_id
+        rail = preferred_rail or "tbc_sandbox_gel"
         created = await self.clients.create_mandate(
             {
                 "principal": "child_abroad_nika",
                 "beneficiary": "parent_tbilisi_nino",
-                "payment_rail": "tbc_sandbox_gel",
+                "payment_rail": rail,
                 "daily_limit_gel": 60.0,
                 "per_order_auto_limit_gel": 40.0,
                 "auto_refund_limit_gel": 25.0,
-                "max_orders_per_day": 3,
+                "max_orders_per_day": 5,
                 "delivery_address": st.delivery_address,
             }
         )
@@ -417,19 +421,37 @@ class ShoppingPlannerAgent:
         hitl_id = guard_resp.get("hitl_request_id") or policy_res.get("hitl_request_id")
         pay_id = pay.get("pay_id")
         pay_status = pay.get("status")
+        payment_rail = pay.get("payment_rail")
+        amount_usdc = pay.get("amount_usdc")
+        solana_tx_sig = pay.get("solana_tx_sig")
+        solana_explorer_url = pay.get("solana_explorer_url")
+        x402_trace = pay.get("x402_trace") or []
         checkout_url = pay.get("checkout_url")
         order_id = ((pay.get("merchant_checkout") or {}).get("order_id")) or pay.get("order_id")
 
         if decision == "APPROVED":
             if pay_status == "Succeeded":
-                ka = (
-                    f"✅ შეკვეთა დადასტურდა და გადახდილია! თანხა: {basket.total_gel:.2f} ₾. "
-                    f"გადახდის ID: {pay_id}."
-                )
-                en = (
-                    f"Order approved by Guard and paid ({basket.total_gel:.2f} GEL). "
-                    f"Payment ID: {pay_id}."
-                )
+                if payment_rail == "solana_x402_escrow":
+                    usdc_str = f"{float(amount_usdc):.4f}" if amount_usdc is not None else "?"
+                    ka = (
+                        f"✅ შეკვეთა დადასტურდა და გადახდილია Solana USDC-ით (x402)! "
+                        f"თანხა: {basket.total_gel:.2f} ₾ ({usdc_str} USDC). "
+                        f"Solana TX: {solana_tx_sig or pay_id}."
+                    )
+                    en = (
+                        f"Order approved by Guard and paid via Solana Devnet x402 "
+                        f"({basket.total_gel:.2f} GEL = {usdc_str} USDC). "
+                        f"TX: {solana_tx_sig or pay_id}."
+                    )
+                else:
+                    ka = (
+                        f"✅ შეკვეთა დადასტურდა და გადახდილია! თანხა: {basket.total_gel:.2f} ₾. "
+                        f"გადახდის ID: {pay_id}."
+                    )
+                    en = (
+                        f"Order approved by Guard and paid ({basket.total_gel:.2f} GEL). "
+                        f"Payment ID: {pay_id}."
+                    )
             elif pay_status == "Processing" and checkout_url:
                 ka = (
                     f"⏳ Guard-მა დაადასტურა ({basket.total_gel:.2f} ₾). "
@@ -438,21 +460,32 @@ class ShoppingPlannerAgent:
                 en = f"Guard approved ({basket.total_gel:.2f} GEL). Complete checkout via Flitt URL."
             elif pay_status == "Failed":
                 err_code = pay.get("bank_error_code") or "bank_declined"
-                ka = (
-                    f"⚠️ Guard-მა დაადასტურა, მაგრამ ბანკმა გადახდა უარყო ({err_code}). "
-                    f"თანხა არ ჩამოჭრილა — შეგიძლიათ სცადოთ აღდგენა ან შეამციროთ კალათა."
-                )
-                en = (
-                    f"Guard approved, but sandbox bank declined payment ({err_code}). "
-                    f"No funds charged; you can retry recovery or pick another option."
-                )
+                hint = pay.get("recovery_hint") or err_code
+                if payment_rail == "solana_x402_escrow":
+                    ka = (
+                        f"⚠️ Guard-მა დაადასტურა, მაგრამ Solana x402 გადახდა ვერ შესრულდა ({err_code}). "
+                        f"USDC არ ჩამოჭრილა — {hint}"
+                    )
+                    en = (
+                        f"Guard approved, but Solana x402 execution failed ({err_code}). "
+                        f"No USDC charged — {hint}"
+                    )
+                else:
+                    ka = (
+                        f"⚠️ Guard-მა დაადასტურა, მაგრამ ბანკმა გადახდა უარყო ({err_code}). "
+                        f"თანხა არ ჩამოჭრილა — {hint}"
+                    )
+                    en = (
+                        f"Guard approved, but bank declined payment ({err_code}). "
+                        f"No funds charged — {hint}"
+                    )
             else:
                 ka = f"✅ პოლიტიკამ დაამტკიცა შეკვეთა ({basket.total_gel:.2f} ₾)."
                 en = f"Policy approved order ({basket.total_gel:.2f} GEL)."
         elif decision == "HITL_REQUIRED":
             ka = (
                 f"🟡 თანხა ({basket.total_gel:.2f} ₾) აღემატება ავტო-ლიმიტს. "
-                f"მოთხოვნა #{hitl_id} გაეგზავნა ოჯახის წევრს დასადასტურებლად (/approve)."
+                f"მოთხოვნა #{hitl_id} გაეგზავნა ოჯახის წევრს დასადასტურებად (/approve)."
             )
             en = (
                 f"Order total {basket.total_gel:.2f} GEL exceeds auto-limit. "
@@ -469,6 +502,11 @@ class ShoppingPlannerAgent:
             "pay_id": pay_id,
             "order_id": order_id,
             "payment_status": pay_status,
+            "payment_rail": payment_rail,
+            "amount_usdc": amount_usdc,
+            "solana_tx_sig": solana_tx_sig,
+            "solana_explorer_url": solana_explorer_url,
+            "x402_trace": x402_trace,
             "checkout_url": checkout_url,
         }
         return ka, en, meta
@@ -587,7 +625,7 @@ class ShoppingPlannerAgent:
         if name == "submit_payment_intent":
             if not st.pending_basket:
                 return {"error": "No pending cart to submit. Build a cart first."}
-            mandate_id = await self._ensure_mandate(st)
+            mandate_id = await self._ensure_mandate(st, req.preferred_rail)
             fx = await self.clients.get_fx()
             confirmed_text = str(args.get("confirmed_text") or "დიახ")
             voice_proof = await self.clients.sign_voice_intent(
@@ -655,7 +693,12 @@ class ShoppingPlannerAgent:
                 pay_id=meta["pay_id"],
                 order_id=meta["order_id"],
                 payment_status=meta["payment_status"],
+                payment_rail=meta["payment_rail"],
+                amount_usdc=meta["amount_usdc"],
                 checkout_url=meta["checkout_url"],
+                solana_tx_sig=meta["solana_tx_sig"],
+                solana_explorer_url=meta["solana_explorer_url"],
+                x402_trace=meta["x402_trace"],
                 quarantine_flagged_count=len(quarantine_events),
                 quarantine_events=quarantine_events,
                 tool_trace=tool_trace,
@@ -823,7 +866,12 @@ class ShoppingPlannerAgent:
                 pay_id=meta["pay_id"],
                 order_id=meta["order_id"],
                 payment_status=meta["payment_status"],
+                payment_rail=meta["payment_rail"],
+                amount_usdc=meta["amount_usdc"],
                 checkout_url=meta["checkout_url"],
+                solana_tx_sig=meta["solana_tx_sig"],
+                solana_explorer_url=meta["solana_explorer_url"],
+                x402_trace=meta["x402_trace"],
                 quarantine_flagged_count=len(quarantine_events),
                 quarantine_events=quarantine_events,
                 tool_trace=tool_trace,

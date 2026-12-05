@@ -183,8 +183,8 @@
         <div class="sub" id="solFxLine">NBG FX: — • SOL gas: —</div>
       </div>
       <div style="text-align:right;">
-        <div class="sub">SPL Delegate Allowance</div>
-        <div style="font-size:18px;font-weight:700;color:var(--accent);"><span id="solAllowUsdc">0.00</span> USDC</div>
+        <div class="sub">SPL Delegate Allowance • Escrow Vault</div>
+        <div style="font-size:18px;font-weight:700;color:var(--accent);"><span id="solAllowUsdc">0.00</span> USDC <span class="sub">• Escrow: <b id="solEscrowUsdc" style="color:#fde68a;">0.00</b> USDC</span></div>
         <div class="sub" id="solKeyIso">Owner key isolated: checking...</div>
       </div>
     </div>
@@ -215,13 +215,15 @@
 
   <div class="card full">
     <h2>4. Immutable Append-Only Audit Log &amp; Payment History</h2>
-    <div class="row">
-      <div style="flex:1;">
+    <div class="row" style="align-items:flex-start;">
+      <div style="flex:1;min-width:340px;">
         <div class="sub" style="margin-bottom:4px;">Guard SHA-256 Hash-Chain Audit Log</div>
+        <div id="auditSolLinks" class="sub" style="margin-bottom:6px;"></div>
         <pre id="auditOut">{}</pre>
       </div>
-      <div style="flex:1;">
-        <div class="sub" style="margin-bottom:4px;">Settled Payments &amp; Refunds (Live Flitt + TBC)</div>
+      <div style="flex:1;min-width:340px;">
+        <div class="sub" style="margin-bottom:4px;">Settled Payments &amp; Refunds (Solana x402 + Live Flitt + TBC)</div>
+        <div id="paySolSummary" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
         <pre id="payOut">{}</pre>
       </div>
     </div>
@@ -311,6 +313,7 @@ async function refreshAll() {
     document.getElementById("solFxLine").textContent =
       `NBG FX: 1 USD = ${fx.gel_per_usd || '?'} GEL (${fx.source || ''}) • SOL gas: ${Number(sd.sol_balance || 0).toFixed(4)} SOL`;
     document.getElementById("solAllowUsdc").textContent = Number(sd.delegated_allowance_usdc || 0).toFixed(2);
+    document.getElementById("solEscrowUsdc").textContent = Number(sd.escrow_usdc_balance || 0).toFixed(2);
     document.getElementById("solKeyIso").textContent =
       `Owner key in Payment: ${sd.payment_has_owner_private_key ? 'EXPOSED' : 'ISOLATED ✅'} (${sd.mode})`;
     const fb = document.getElementById("solFreezeBadge");
@@ -323,7 +326,8 @@ async function refreshAll() {
     }
     const links = [];
     if (sd.owner_explorer_url) links.push(`<a href="${sd.owner_explorer_url}" target="_blank" style="color:var(--accent);">Owner Wallet ↗</a>`);
-    if (sd.ata_explorer_url) links.push(`<a href="${sd.ata_explorer_url}" target="_blank" style="color:var(--accent);">USDC ATA ↗</a>`);
+    if (sd.ata_explorer_url) links.push(`<a href="${sd.ata_explorer_url}" target="_blank" style="color:var(--accent);">Daughter USDC ATA ↗</a>`);
+    if (sd.escrow_explorer_url) links.push(`<a href="${sd.escrow_explorer_url}" target="_blank" style="color:#fde68a;">Escrow ATA ↗</a>`);
     if (sd.last_explorer_url) links.push(`<a href="${sd.last_explorer_url}" target="_blank" style="color:#86efac;">Last Devnet TX ↗</a>`);
     document.getElementById("solLinks").innerHTML = links.length ? links.join(" • ") : "Local mode — click Replenish / Approve to generate Devnet TX.";
   } catch (e) {}
@@ -365,12 +369,40 @@ async function refreshAll() {
     cb.textContent = ad.chain && ad.chain.intact ? `Chain: INTACT (${ad.chain.entries_count})` : "Chain: BROKEN";
     cb.className = "badge " + (ad.chain && ad.chain.intact ? "ok" : "err");
     document.getElementById("blockedBadge").textContent = "Blocked: " + (ad.blocked_count || 0);
-    document.getElementById("auditOut").textContent = JSON.stringify(ad.entries || [], null, 2);
+    const entries = ad.entries || [];
+    const solAudit = entries.filter(e => {
+      const p = e.payload || {};
+      return p.tx_sig || p.solana_tx_sig;
+    }).slice(0, 5).map(e => {
+      const sig = (e.payload || {}).tx_sig || (e.payload || {}).solana_tx_sig;
+      const url = `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
+      return `<a href="${url}" target="_blank" style="color:#86efac;">${e.action}: ${String(sig).slice(0, 14)}… ↗</a>`;
+    });
+    document.getElementById("auditSolLinks").innerHTML = solAudit.length ? "Solana TXs: " + solAudit.join(" • ") : "";
+    document.getElementById("auditOut").textContent = JSON.stringify(entries, null, 2);
   } catch (e) {}
 
   try {
     const pr = await fetch("/payment/history?limit=25");
-    document.getElementById("payOut").textContent = JSON.stringify(await pr.json(), null, 2);
+    const pd = await pr.json();
+    const sumEl = document.getElementById("paySolSummary");
+    const items = [];
+    for (const p of (pd.payments || []).slice(0, 6)) {
+      const usdc = p.amount_usdc != null ? ` (${Number(p.amount_usdc).toFixed(4)} USDC)` : "";
+      const exp = p.solana_explorer_url
+        ? `<a href="${p.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Devnet Explorer ↗</a>`
+        : (p.checkout_url ? `<a href="${p.checkout_url}" target="_blank" style="color:#38bdf8;">Flitt ↗</a>` : "");
+      items.push(`<div class="hitl-item" style="padding:8px 10px;flex-direction:row;justify-content:space-between;align-items:center;"><span><code>${p.pay_id}</code> • ${p.payment_rail || 'tbc'} • <b>${Number(p.amount_gel || 0).toFixed(2)} GEL</b>${usdc} • <span class="badge ${p.status === 'Succeeded' ? 'ok' : (p.status === 'Failed' ? 'err' : 'warn')}">${p.status}</span></span><span>${exp}</span></div>`);
+    }
+    for (const r of (pd.refunds || []).slice(0, 4)) {
+      const usdc = r.refunded_usdc != null ? ` (${Number(r.refunded_usdc).toFixed(4)} USDC)` : "";
+      const exp = r.solana_explorer_url
+        ? `<a href="${r.solana_explorer_url}" target="_blank" style="color:#fde68a;font-weight:700;">Refund Explorer ↗</a>`
+        : "";
+      items.push(`<div class="hitl-item" style="padding:8px 10px;flex-direction:row;justify-content:space-between;align-items:center;"><span>♻️ <code>${r.refund_id}</code> • <b>${Number(r.refunded_gel || 0).toFixed(2)} GEL</b>${usdc} • <span class="badge ok">${r.status}</span></span><span>${exp}</span></div>`);
+    }
+    sumEl.innerHTML = items.join("");
+    document.getElementById("payOut").textContent = JSON.stringify(pd, null, 2);
   } catch (e) {}
 }
 
