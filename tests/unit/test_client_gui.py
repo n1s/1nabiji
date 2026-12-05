@@ -79,3 +79,34 @@ def test_client_does_not_import_backend() -> None:
     for path in CLIENT_UI.rglob("*.js"):
         text = path.read_text(encoding="utf-8", errors="ignore")
         assert "from guard" not in text and "from backend" not in text
+
+
+def test_frontend_backend_contract_wiring(client) -> None:
+    """Guard against silent JS/schema mismatches between client/ui and backend APIs."""
+    index_html = client.get("/").text
+    assert "listPayments" in index_html
+    assert "auditRes.data?.entries" in index_html
+    assert "setMandateId(data.mandate_id)" in index_html
+    assert "/agent/history/" in index_html
+    assert "/api/voice/stt" in index_html
+
+    family_html = client.get("/family").text
+    assert 'href="/"' in family_html
+    assert "pays.data?.payments" in family_html
+    assert "audit.data?.entries" in family_html
+    assert "Array.isArray(audit.data)" not in family_html
+
+    chat_html = client.get("/chat").text
+    assert 'appendMsg("agent", replyText' not in chat_html
+    assert 'appendMsg("agent", lastReplyText' in chat_html
+
+    approve_html = client.get("/approve").text
+    assert "e.details || e.payload" in approve_html
+
+    voice_js = client.get("/static/voice.js").text
+    assert "/api/voice/stt-token" in voice_js
+    assert "/api/voice/scribe-token" not in voice_js
+
+    login_html = client.get("/login").text
+    assert "body { justify-content" not in login_html
+

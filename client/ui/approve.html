@@ -441,10 +441,11 @@ async function refreshAll() {
     document.getElementById("blockedBadge").textContent = "Blocked: " + (ad.blocked_count || 0);
     const entries = ad.entries || [];
     const solAudit = entries.filter(e => {
-      const p = e.payload || {};
+      const p = e.details || e.payload || {};
       return p.tx_sig || p.solana_tx_sig;
     }).slice(0, 5).map(e => {
-      const sig = (e.payload || {}).tx_sig || (e.payload || {}).solana_tx_sig;
+      const p = e.details || e.payload || {};
+      const sig = p.tx_sig || p.solana_tx_sig;
       const url = `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
       return `<a href="${url}" target="_blank" style="color:#86efac;">${e.action}: ${String(sig).slice(0, 14)}… ↗</a>`;
     });
@@ -557,7 +558,7 @@ async function loadConversationDetail(sid) {
 }
 
 refreshAll();
-setInterval(refreshAll, 5000);
+setInterval(() => { if (!document.hidden) refreshAll(); }, 15000);
 </script>
 </body>
 </html>

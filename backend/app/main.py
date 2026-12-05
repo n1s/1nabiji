@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -148,8 +148,15 @@ def create_monolith_app() -> FastAPI:
         lambda: solana_router.service.delegate_view().get_escrow_target()
     )
 
-    # Wire internal zero-bypass ASGITransport bridges (Agent STILL never touches Payment)
-    transport = httpx.ASGITransport(app=monolith)
+    # Wire internal zero-bypass ASGITransport bridges (Agent STILL never touches Payment).
+    # Stamp an unforgeable ASGI scope flag so outer BasicAuth / IP rate-limiting
+    # middleware does not 401/429 in-process service-to-service calls.
+    async def _internal_asgi_app(scope, receive, send):
+        internal_scope = dict(scope)
+        internal_scope["internal_monolith_call"] = True
+        await monolith(internal_scope, receive, send)
+
+    transport = httpx.ASGITransport(app=_internal_asgi_app)
     guard_main.firewall.merchant = MerchantVerificationClient(
         base_url="http://monolith.local",
         transport=transport,
@@ -235,7 +242,7 @@ def create_monolith_app() -> FastAPI:
         return _login_page(next, error)
 
     @monolith.post("/unlock", include_in_schema=False)
-    async def unlock(password: str = Form(""), next: str = Form("/")):
+    async def unlock(request: Request, password: str = Form(""), next: str = Form("/")):
         import os as _os
         import secrets as _secrets
 
@@ -243,6 +250,8 @@ def create_monolith_app() -> FastAPI:
         if not expected or not _secrets.compare_digest(password, expected):
             return _login_page(next, "Wrong password. Try again.")
         target = next if next.startswith("/") and not next.startswith("//") else "/"
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        is_https = request.url.scheme == "https" or forwarded_proto == "https"
         resp = RedirectResponse(target, status_code=303)
         resp.set_cookie(
             COOKIE_NAME,
@@ -250,7 +259,7 @@ def create_monolith_app() -> FastAPI:
             max_age=7 * 24 * 3600,
             httponly=True,
             samesite="lax",
-            secure=True,
+            secure=is_https,
             path="/",
         )
         return resp

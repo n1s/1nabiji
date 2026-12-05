@@ -477,9 +477,10 @@ async function sendMessage(confirmIntent) {
     data.solana_explorer_url ? `<a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Explorer ↗</a>` : null,
     data.quarantine_flagged_count ? `quarantine_blocked: ${data.quarantine_flagged_count}` : null,
   ].filter(Boolean).join(" • ");
-  appendMsg("agent", replyText, metaParts);
+  appendMsg("agent", lastReplyText, metaParts);
   renderBasket(data);
-  speakReply(lastReplyKa, "ka");
+  refreshSolanaBadge();
+  speakReply(lastReplyText, lastReplyLang);
 }
 
 /* TTS through the voice gateway: /api/voice/tts/stream (mp3 chunks) with a

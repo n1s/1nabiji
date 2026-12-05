@@ -44,12 +44,20 @@
 <div id="toast" class="toast hidden"></div>
 
 <script type="module">
-import { api, chat, esc, gel, getMandateId } from "/static/api.js";
+import {
+  api, chat, esc, formatTime, gel, getMandateId,
+  listAudit, listPayments, setMandateId,
+} from "/static/api.js";
 
 /* Language: the agent returns reply_ka AND reply_en, so switching is a view
  * concern — no second request, no server state. */
 let lang = localStorage.getItem("1nabiji_lang") || "ka";
-const sessionId = "senior_" + Math.random().toString(36).slice(2, 8);
+const SESSION_KEY = "1nabiji_session_id";
+const sessionId = localStorage.getItem(SESSION_KEY) || (() => {
+  const id = "senior_" + Math.random().toString(36).slice(2, 8);
+  localStorage.setItem(SESSION_KEY, id);
+  return id;
+})();
 
 const el = (id) => document.getElementById(id);
 const log = el("chatLog");
@@ -119,11 +127,19 @@ function renderBasket(data) {
 
   el("confirmBtn").disabled = !data.awaiting_confirmation;
   const note = el("decisionNote");
+  note.innerHTML = "";
   if (data.policy_decision) {
-    note.textContent = `${t("გადაწყვეტილება", "Decision")}: ${data.policy_decision}` +
-      (data.hitl_request_id ? ` · ${t("ოჯახის დადასტურება", "family approval")} ${data.hitl_request_id}` : "");
-  } else {
-    note.textContent = "";
+    const parts = [`${t("გადაწყვეტილება", "Decision")}: ${esc(data.policy_decision)}`];
+    if (data.hitl_request_id) {
+      parts.push(`${t("ოჯახის დადასტურება", "family approval")} <a href="/family">${esc(data.hitl_request_id)}</a>`);
+    }
+    if (data.checkout_url) {
+      parts.push(`<a href="${esc(data.checkout_url)}" target="_blank" rel="noopener">${t("გადახდის გვერდი ↗", "Checkout ↗")}</a>`);
+    }
+    if (data.solana_explorer_url) {
+      parts.push(`<a href="${esc(data.solana_explorer_url)}" target="_blank" rel="noopener">Solana Explorer ↗</a>`);
+    }
+    note.innerHTML = parts.join(" · ");
   }
 }
 
@@ -141,7 +157,7 @@ async function send(text, confirmIntent = false) {
 
   const res = await chat({
     session_id: sessionId,
-    message: confirmIntent ? "დიახ" : message,
+    message: confirmIntent ? t("დიახ", "yes") : message,
     language: "auto",
     mandate_id: getMandateId() || null,
     confirm_intent: confirmIntent,
@@ -157,6 +173,7 @@ async function send(text, confirmIntent = false) {
   }
 
   const data = res.data;
+  if (data.mandate_id) setMandateId(data.mandate_id);
   const reply = lang === "ka" ? data.reply_ka || data.reply_en : data.reply_en || data.reply_ka;
   const meta = [data.policy_decision, data.payment_status].filter(Boolean).join(" · ");
   bubble("agent", reply, meta);
@@ -196,21 +213,142 @@ function browserSpeak(text) {
   speechSynthesis.speak(u);
 }
 
+/* --- voice in (MediaRecorder -> /api/voice/stt, Web Speech fallback) ---- */
+
+let mediaRecorder = null;
+let recChunks = [];
+let recStream = null;
+
+function startBrowserRecognition() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast(t("ხმა არ არის ხელმისაწვდომი", "Voice not available")); return; }
+  const rec = new SR();
+  rec.lang = lang === "ka" ? "ka-GE" : "en-US";
+  el("micBtn").textContent = "⏹️";
+  rec.onresult = (ev) => {
+    el("chatInput").value = ev.results[0][0].transcript;
+    send();
+  };
+  rec.onerror = () => { el("micBtn").textContent = "🎙️"; };
+  rec.onend = () => { el("micBtn").textContent = "🎙️"; };
+  rec.start();
+}
+
+async function toggleMic() {
+  const btn = el("micBtn");
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    mediaRecorder.stop();
+    btn.textContent = "🎙️";
+    return;
+  }
+  if (!navigator.mediaDevices || !window.MediaRecorder) {
+    startBrowserRecognition();
+    return;
+  }
+  try {
+    recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recChunks = [];
+    mediaRecorder = new MediaRecorder(recStream);
+    mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) recChunks.push(ev.data); };
+    mediaRecorder.onstop = async () => {
+      try {
+        recStream?.getTracks().forEach((tr) => tr.stop());
+      } catch {}
+      const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+      if (!blob.size) return;
+      const fd = new FormData();
+      fd.append("file", blob, "voice.webm");
+      fd.append("language", lang);
+      fd.append("provider", "auto");
+      try {
+        const r = await fetch("/api/voice/stt", { method: "POST", body: fd });
+        if (!r.ok) {
+          toast(t("STT სერვისი მიუწვდომელია — გამოიყენეთ ტექსტი", "Voice STT unavailable — type instead"));
+          return;
+        }
+        const d = await r.json();
+        const transcript = (d.text || "").trim();
+        if (transcript) {
+          el("chatInput").value = transcript;
+          send();
+        }
+      } catch {
+        toast(t("ხმის ამოცნობა ვერ მოხერხდა", "Could not transcribe audio"));
+      }
+    };
+    mediaRecorder.start();
+    btn.textContent = "⏹️";
+    toast(t("გისმენთ… დასასრულებლად ისევ დააჭირეთ", "Listening… tap again to stop"), 2200);
+  } catch {
+    startBrowserRecognition();
+  }
+}
+
 /* --- orders ------------------------------------------------------------- */
 
 async function showOrders() {
-  const res = await api.get("/guard/audit?limit=20");
-  const rows = (res.ok && Array.isArray(res.data) ? res.data : [])
-    .filter((r) => ["pay", "refund", "hitl_decision"].includes(r.action))
-    .slice(0, 10);
-  if (!rows.length) {
+  const [paysRes, auditRes] = await Promise.all([listPayments(15), listAudit(25)]);
+  const payments = paysRes.ok && Array.isArray(paysRes.data?.payments) ? paysRes.data.payments : [];
+  const refunds = paysRes.ok && Array.isArray(paysRes.data?.refunds) ? paysRes.data.refunds : [];
+  const auditEntries = (auditRes.ok && Array.isArray(auditRes.data?.entries) ? auditRes.data.entries : [])
+    .filter((r) => ["authorize_payment", "authorize_refund", "hitl_decision"].includes(r.action));
+
+  const lines = [];
+  for (const p of payments.slice(0, 8)) {
+    const label = p.order_id || p.pay_id;
+    const when = formatTime(p.created_at);
+    lines.push(`• ${label} · ${gel(p.amount_gel)} · ${p.status}${when ? ` (${when})` : ""}`);
+  }
+  for (const rf of refunds.slice(0, 4)) {
+    const label = rf.order_id || rf.refund_id;
+    lines.push(`• ↩ ${label} · ${gel(rf.refunded_gel ?? rf.requested_refund_gel)} · ${rf.status}`);
+  }
+  if (!lines.length) {
+    for (const r of auditEntries.slice(0, 8)) {
+      const det = r.details || {};
+      const subject = det.order_id || det.cart_id || det.mandate_id || r.event_id;
+      const reason = det.reason ? ` · ${String(det.reason).slice(0, 60)}` : "";
+      lines.push(`• ${r.action} · ${subject} · ${r.decision}${reason}`);
+    }
+  }
+  if (!lines.length) {
     bubble("agent", t("შეკვეთები ჯერ არ არის.", "No orders yet."));
     return;
   }
-  const text = rows
-    .map((r) => `• ${r.action} · ${r.subject} · ${r.reason || ""}`)
-    .join("\n");
-  bubble("agent", t("თქვენი შეკვეთები:", "Your orders:") + "\n" + text);
+  bubble("agent", t("თქვენი შეკვეთები:", "Your orders:") + "\n" + lines.join("\n"));
+}
+
+/* --- restore session history ------------------------------------------- */
+
+async function restoreSession() {
+  const [histRes, sessRes] = await Promise.all([
+    api.get(`/agent/history/${encodeURIComponent(sessionId)}?limit=30`),
+    api.get(`/agent/sessions/${encodeURIComponent(sessionId)}`),
+  ]);
+  const msgs = histRes.ok && Array.isArray(histRes.data?.messages) ? histRes.data.messages : [];
+  if (msgs.length) {
+    for (const m of msgs) {
+      const role = m.role === "user" ? "user" : "agent";
+      const meta = m.policy_decision ? m.policy_decision : "";
+      bubble(role, m.text, meta);
+    }
+  } else {
+    bubble("agent", t(
+      "გამარჯობა! რა უნდა ვიყიდოთ დღეს?",
+      "Hello! What should we buy today?"
+    ));
+  }
+  if (sessRes.ok && sessRes.data?.exists) {
+    if (sessRes.data.mandate_id && !getMandateId()) {
+      setMandateId(sessRes.data.mandate_id);
+    }
+    if (sessRes.data.pending_basket) {
+      renderBasket({
+        basket: sessRes.data.pending_basket,
+        awaiting_confirmation: true,
+      });
+    }
+  }
 }
 
 /* --- wire up ------------------------------------------------------------ */
@@ -221,28 +359,17 @@ el("chatInput").addEventListener("keydown", (e) => {
 });
 el("confirmBtn").addEventListener("click", () => send("", true));
 el("cancelBtn").addEventListener("click", () => {
-  renderBasket(null);
-  bubble("agent", t("კალათა გაუქმებულია.", "Basket cancelled."));
+  send(t("გააუქმე კალათა", "cancel cart"), false);
 });
 el("langBtn").addEventListener("click", () => {
   lang = lang === "ka" ? "en" : "ka";
   applyLang();
 });
 el("ordersBtn").addEventListener("click", showOrders);
-el("micBtn").addEventListener("click", () => {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) { toast(t("ხმა არ არის ხელმისაწვდომი", "Voice not available")); return; }
-  const rec = new SR();
-  rec.lang = lang === "ka" ? "ka-GE" : "en-US";
-  rec.onresult = (ev) => { el("chatInput").value = ev.results[0][0].transcript; send(); };
-  rec.start();
-});
+el("micBtn").addEventListener("click", toggleMic);
 
 applyLang();
-bubble("agent", t(
-  "გამარჯობა! რა უნდა ვიყიდოთ დღეს?",
-  "Hello! What should we buy today?"
-));
+restoreSession();
 </script>
 </body>
 </html>
