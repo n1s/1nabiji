@@ -7,6 +7,25 @@ import httpx
 
 from agent.config import settings
 
+def _internal_auth_headers() -> dict[str, str]:
+    """Credentials for in-process ASGI calls when the access guard is enabled.
+
+    The monolith talks to itself through httpx.ASGITransport (http://monolith.local),
+    which still runs the middleware stack — so internal calls need the same
+    Authorization header an external client would send. Derived from env at call
+    time so tests and deployments stay in sync.
+    """
+    import base64 as _b64
+    import os as _os
+
+    user = _os.getenv("BASIC_AUTH_USER", "")
+    password = _os.getenv("FRONT_PASS", "") or _os.getenv("BASIC_AUTH_PASS", "")
+    if not (user and password):
+        return {}
+    token = _b64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
 
 class AgentStoreAndPolicyClient:
     """MCP JSON-RPC 2.0 + REST client for Agent -> Store (Merchant) & Policy (Guard) ONLY.
@@ -28,13 +47,13 @@ class AgentStoreAndPolicyClient:
         self.policy_transport = policy_transport
 
     def _merchant_client(self) -> httpx.AsyncClient:
-        kw: dict[str, Any] = {"base_url": self.merchant_base_url, "timeout": 12.0}
+        kw: dict[str, Any] = {"base_url": self.merchant_base_url, "timeout": 12.0, "headers": _internal_auth_headers()}
         if self.merchant_transport is not None:
             kw["transport"] = self.merchant_transport
         return httpx.AsyncClient(**kw)
 
     def _policy_client(self) -> httpx.AsyncClient:
-        kw: dict[str, Any] = {"base_url": self.policy_base_url, "timeout": 15.0}
+        kw: dict[str, Any] = {"base_url": self.policy_base_url, "timeout": 15.0, "headers": _internal_auth_headers()}
         if self.policy_transport is not None:
             kw["transport"] = self.policy_transport
         return httpx.AsyncClient(**kw)

@@ -6,6 +6,25 @@ import httpx
 
 from guard.config import settings
 
+def _internal_auth_headers() -> dict[str, str]:
+    """Credentials for in-process ASGI calls when the access guard is enabled.
+
+    The monolith talks to itself through httpx.ASGITransport (http://monolith.local),
+    which still runs the middleware stack — so internal calls need the same
+    Authorization header an external client would send. Derived from env at call
+    time so tests and deployments stay in sync.
+    """
+    import base64 as _b64
+    import os as _os
+
+    user = _os.getenv("BASIC_AUTH_USER", "")
+    password = _os.getenv("FRONT_PASS", "") or _os.getenv("BASIC_AUTH_PASS", "")
+    if not (user and password):
+        return {}
+    token = _b64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
 
 class MerchantVerificationClient:
     """Independent HTTP client so Guard fetches canonical prices directly from Merchant."""
@@ -22,6 +41,7 @@ class MerchantVerificationClient:
         kwargs: dict[str, Any] = {
             "base_url": self.base_url,
             "timeout": 8.0,
+            "headers": _internal_auth_headers(),
         }
         if self.transport is not None:
             kwargs["transport"] = self.transport

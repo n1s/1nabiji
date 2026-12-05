@@ -22,6 +22,25 @@ from app_contracts.schemas import (
 from app.payment.adapter import FlittTBCPaymentAdapter
 from guard import main as guard_main
 
+def _internal_auth_headers() -> dict[str, str]:
+    """Credentials for in-process ASGI calls when the access guard is enabled.
+
+    The monolith talks to itself through httpx.ASGITransport (http://monolith.local),
+    which still runs the middleware stack — so internal calls need the same
+    Authorization header an external client would send. Derived from env at call
+    time so tests and deployments stay in sync.
+    """
+    import base64 as _b64
+    import os as _os
+
+    user = _os.getenv("BASIC_AUTH_USER", "")
+    password = _os.getenv("FRONT_PASS", "") or _os.getenv("BASIC_AUTH_PASS", "")
+    if not (user and password):
+        return {}
+    token = _b64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
 logger = logging.getLogger("1nabiji.policy")
 
 
@@ -102,7 +121,7 @@ class PolicyOrchestrator:
                 logger.warning("HITL notifier failed (%s): %s", hitl_id, exc)
 
     def _guard_client(self) -> httpx.AsyncClient:
-        kw: dict[str, Any] = {"base_url": self.guard_base_url, "timeout": 12.0}
+        kw: dict[str, Any] = {"base_url": self.guard_base_url, "timeout": 12.0, "headers": _internal_auth_headers()}
         if self.guard_transport is not None:
             kw["transport"] = self.guard_transport
         else:

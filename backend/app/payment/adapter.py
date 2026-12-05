@@ -6,6 +6,25 @@ import httpx
 
 from payment import main as payment_main
 
+def _internal_auth_headers() -> dict[str, str]:
+    """Credentials for in-process ASGI calls when the access guard is enabled.
+
+    The monolith calls itself through httpx.ASGITransport, which still runs the
+    middleware stack, so internal hops need the same Authorization header an
+    external client would send.
+    """
+    import base64 as _b64
+    import os as _os
+
+    user = _os.getenv("BASIC_AUTH_USER", "")
+    password = _os.getenv("FRONT_PASS", "") or _os.getenv("BASIC_AUTH_PASS", "")
+    if not (user and password):
+        return {}
+    token = _b64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+
 
 class PaymentProvider(Protocol):
     """PRD §4 Module C payment interface — invoked ONLY by `app.policy`."""
@@ -48,7 +67,12 @@ class FlittTBCPaymentAdapter:
 
     def _client(self) -> httpx.AsyncClient:
         tr = self.transport or httpx.ASGITransport(app=payment_main.app)
-        return httpx.AsyncClient(base_url=self.payment_base_url, transport=tr, timeout=20.0)
+        return httpx.AsyncClient(
+            base_url=self.payment_base_url,
+            transport=tr,
+            timeout=20.0,
+            headers=_internal_auth_headers(),
+        )
 
     async def create_payment(
         self,
