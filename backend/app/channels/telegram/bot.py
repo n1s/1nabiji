@@ -15,7 +15,14 @@ from dotenv import load_dotenv
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-ROOT_DIR = Path(__file__).resolve().parents[3]
+# Repo split: this file is backend/app/channels/telegram/bot.py, so the repo
+# root is four levels up. Probe upward for the .env so the module also works
+# from a nested checkout or a copied deployment.
+_HERE = Path(__file__).resolve()
+ROOT_DIR = next(
+    (p for p in (_HERE.parents[4], _HERE.parents[3], _HERE.parents[2]) if (p / ".env").exists()),
+    _HERE.parents[4],
+)
 load_dotenv(ROOT_DIR / ".env", override=False)
 
 CHANNEL_DIR = Path(__file__).resolve().parent

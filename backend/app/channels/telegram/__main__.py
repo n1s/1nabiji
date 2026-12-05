@@ -70,7 +70,10 @@ async def main() -> None:
         raise RuntimeError("BOT_TOKEN is not set in environment or .env")
 
     host = os.getenv("HOST", "0.0.0.0").strip()
-    port = int(os.getenv("PORT", "8000"))
+    # The standalone bot serves the Mini App. When the monolith already owns
+    # 8000 (normal on the server), run this on 8099 and let Caddy proxy the
+    # Mini App route — PORT in the environment always wins.
+    port = int(os.getenv("PORT", "8099"))
 
     app = FastAPI(title="1nabiji Telegram Biometry Channel")
     app.include_router(tg_api_router)
@@ -83,6 +86,9 @@ async def main() -> None:
     async def legacy_verify(payload: tg_bot.VerifyBiometricRequest):
         return await tg_bot.handle_biometric_verify(payload)
 
+    # When WEBAPP_URL is already set (e.g. https://dev.heybatumi.com behind
+    # Caddy), skip the cloudflared tunnel entirely — it only exists to give a
+    # local port a public HTTPS origin.
     dp = Dispatcher()
     r = Router()
 
