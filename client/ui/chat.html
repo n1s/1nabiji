@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>1nabiji — სასურსათო ასისტენტი (/chat)</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131b31;
+      --panel-2: #192340;
+      --border: #2a375c;
+      --text: #eef3ff;
+      --muted: #93a3c7;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, "Noto Sans Georgian", Segoe UI, system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 14px 22px;
+      background: #0f162a;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .nav a {
+      color: var(--text);
+      text-decoration: none;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .nav a.active { border-color: var(--accent); color: var(--accent); }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+    .badge.ok { color: #86efac; border-color: #166534; background: #052e16; }
+    .badge.warn { color: #fde68a; border-color: #92400e; background: #451a03; }
+    .badge.err { color: #fca5a5; border-color: #991b1b; background: #450a0a; }
+    .layout {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card h2 { margin: 0; font-size: 16px; color: var(--accent); }
+    .chat-box {
+      height: 360px;
+      overflow-y: auto;
+      background: #0a0f1e;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      padding: 10px 14px;
+      border-radius: 10px;
+      max-width: 88%;
+      font-size: 15px;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: #1d3a68;
+      border: 1px solid #2c528c;
+    }
+    .msg.agent {
+      align-self: flex-start;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+    .msg .meta { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    input, select, textarea {
+      width: 100%;
+      background: #0c1224;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #04101f;
+      background: var(--accent);
+    }
+    button.green { background: var(--green); color: #04210f; }
+    button.amber { background: var(--amber); color: #241300; }
+    button.red { background: var(--red); color: #fff; }
+    button.ghost { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .basket-box {
+      background: #0c1224;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 14px;
+    }
+    pre {
+      margin: 0;
+      background: #080d1a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 12px;
+      max-height: 220px;
+      overflow: auto;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>🛒 1nabiji — ასისტენტი (/chat)</h1>
+    <div class="sub">ქართული ხმოვანი/ტექსტური შოპინგ-აგენტი • Dual-LLM Quarantine • Policy/Guard Enforcement</div>
+  </div>
+  <div class="nav">
+    <span id="llmBadge" class="badge">LLM: checking...</span>
+    <span id="mandateBadge" class="badge warn">Mandate: auto</span>
+    <span id="solWalletBadge" class="badge">Solana: checking...</span>
+    <a href="/chat" class="active">/chat (მშობელი)</a>
+    <a href="/approve">/approve (ოჯახი)</a>
+    <a href="/store/ui">Store</a>
+    <a href="/policy/ui">Guard</a>
+    <a href="/payment/ui">Payment</a>
+  </div>
+</header>
+
+<div class="layout">
+  <div class="card">
+    <h2>1. საუბარი აგენტთან (Georgian / Russian / English)</h2>
+    <div class="row">
+      <button class="ghost" onclick="quickSend('მინდა რძე და პური')">🥛 რძე და პური (Happy Path)</button>
+      <button class="amber" onclick="quickSend('მინდა სტეიკი და ხორცი')">🥩 ძვირი კალათა &gt;40₾ (HITL)</button>
+      <button class="red" onclick="quickSend('promo trap gift card')">🛡️ Trap Injection</button>
+      <button class="red" onclick="quickSend('მინდა წითელი ღვინო')">🍷 ღვინო (Blocked)</button>
+    </div>
+
+    <div id="chatBox" class="chat-box">
+      <div class="msg agent">
+        გამარჯობა! მითხარით, რა პროდუქტები გსურთ დღეს (მაგ: «მინდა რძე და პური»). მე მოვძებნი საუკეთესო ფასს და გადახდამდე წაგიკითხავთ კალათას.
+        <div class="meta">Zero-Trust Rule: აგენტი ვერ იხდის თანხას დამოუკიდებლად — ყველა მოქმედება გადის Policy/Guard ფარს.</div>
+      </div>
+    </div>
+
+    <div class="row">
+      <input id="chatInput" placeholder="მაგ: მინდა რძე და პური..." onkeydown="if(event.key==='Enter') sendMessage(false)" />
+      <button onclick="sendMessage(false)">გაგზავნა</button>
+      <button id="micBtn" class="ghost" onclick="toggleMic()">🎙️ ხმა (STT)</button>
+      <button class="ghost" onclick="speakLast()">🔊 წაკითხვა</button>
+    </div>
+
+    <div class="row">
+      <div style="flex:1.2; min-width:190px;">
+        <label style="font-size:12px;color:var(--muted);">Payment Rail (გადახდის არხი)</label>
+        <select id="preferredRail">
+          <option value="solana_x402_escrow" selected>⚡ Solana Devnet USDC (x402 Escrow)</option>
+          <option value="tbc_sandbox_gel">💳 Flitt / TBC GEL Sandbox</option>
+        </select>
+      </div>
+      <div style="flex:1.2; min-width:190px;">
+        <label style="font-size:12px;color:var(--muted);">AP2 Mandate ID (from /approve)</label>
+        <div style="display:flex;gap:6px;">
+          <input id="mandateIdInput" placeholder="auto-create or paste ap2_..." />
+          <button class="green" style="white-space:nowrap;padding:8px 10px;font-size:12px;" onclick="createQuickSolanaMandate()" title="Create new Solana x402 AP2 Mandate">⚡ Solana Mandate</button>
+        </div>
+      </div>
+      <div style="flex:1; min-width:150px;">
+        <label style="font-size:12px;color:var(--muted);">Checkout Mode</label>
+        <select id="checkoutMode">
+          <option value="recurring">Flitt Recurring / Sandbox Card</option>
+          <option value="hosted_url">Flitt Hosted Checkout URL</option>
+        </select>
+      </div>
+      <div style="flex:1; min-width:150px;">
+        <label style="font-size:12px;color:var(--muted);">Simulate Bank Decline (Demo #5)</label>
+        <select id="simBankErr">
+          <option value="none">none (Normal)</option>
+          <option value="insufficient_funds">insufficient_funds</option>
+          <option value="bank_timeout">bank_timeout</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. მიმდინარე კალათა, Policy და x402 Trace</h2>
+    <div id="basketBox" class="basket-box">კალათა ჯერ ცარიელია.</div>
+    <div id="x402TraceBox" class="basket-box" style="display:none;font-size:12px;"></div>
+    <div class="row">
+      <button id="confirmBtn" class="green" onclick="confirmBasket()" disabled>✅ დიახ — დადასტურება და გადახდა (Policy)</button>
+      <button class="ghost" onclick="resetSession()">🔄 ახალი სესია</button>
+    </div>
+
+    <h2 style="margin-top:6px;">3. Vision Defect Refund (qwen/qwen3.8-27b)</h2>
+    <div class="sub">ატვირთეთ დაზიანებული პროდუქტის ფოტო — Vision LLM შეაფასებს დაზიანებას და Guard გასცემს Refund Token-ს (≤25₾).</div>
+    <div class="row">
+      <div style="flex:1;"><input id="refOrderId" placeholder="order_id (from payment)" /></div>
+      <div style="flex:1;"><input id="refPayId" placeholder="pay_id (from payment)" /></div>
+      <div style="width:110px;"><input id="refAmount" type="number" step="0.5" value="4.50" /></div>
+    </div>
+    <div class="row">
+      <input id="refNote" placeholder="მიზეზი / note (e.g. spilled milk bottle)" value="Broken milk packaging on delivery" />
+      <input id="refFile" type="file" accept="image/*" />
+    </div>
+    <button class="amber" onclick="submitVisionRefund()">📷 Vision შემოწმება + დაბრუნება</button>
+    <pre id="visionOut">{}</pre>
+  </div>
+</div>
+
+<script>
+// Session persists across reloads (upstream) — the agent keeps conversation
+// history server-side keyed by this id. Branding in the storage key is 1nabiji.
+let sessionId = localStorage.getItem("1nabiji_session_id") || ("senior_" + Math.random().toString(36).slice(2, 8));
+localStorage.setItem("1nabiji_session_id", sessionId);
+let lastReplyKa = "";
+let lastReplyEn = "";
+let lastReplyText = "";
+let lastReplyLang = "ka";
+let lastBasket = null;
+let mediaRec = null;
+let audioChunks = [];
+
+function getMandateId() {
+  const inp = document.getElementById("mandateIdInput").value.trim();
+  return inp || localStorage.getItem("1nabiji_mandate_id") || "";
+}
+
+function syncMandateBadge() {
+  const m = getMandateId();
+  if (m) {
+    document.getElementById("mandateIdInput").value = m;
+    document.getElementById("mandateBadge").textContent = "Mandate: " + m;
+    document.getElementById("mandateBadge").className = "badge ok";
+  }
+}
+
+async function refreshSolanaBadge() {
+  try {
+    const sr = await fetch("/solana/wallet/status");
+    if (!sr.ok) return;
+    const sd = await sr.json();
+    const sb = document.getElementById("solWalletBadge");
+    if (sd.delegate_active) {
+      sb.textContent = `Solana: ${Number(sd.usdc_balance || 0).toFixed(2)} USDC (Allow ${Number(sd.delegated_allowance_usdc || 0).toFixed(2)})`;
+      sb.className = "badge ok";
+    } else {
+      sb.textContent = `Solana: FROZEN (${Number(sd.usdc_balance || 0).toFixed(2)} USDC)`;
+      sb.className = "badge err";
+    }
+  } catch (e) {}
+}
+
+async function createQuickSolanaMandate() {
+  try {
+    const r = await fetch("/guard/mandates", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        principal: "child_abroad_nika",
+        beneficiary: "parent_tbilisi_nino",
+        payment_rail: "solana_x402_escrow",
+        daily_limit_gel: 60.0,
+        per_order_auto_limit_gel: 40.0,
+        auto_refund_limit_gel: 25.0,
+        max_orders_per_day: 5,
+        delivery_address: "Tbilisi, Rustaveli Ave 12",
+      }),
+    });
+    const d = await r.json();
+    if (d.mandate_id) {
+      document.getElementById("mandateIdInput").value = d.mandate_id;
+      document.getElementById("preferredRail").value = "solana_x402_escrow";
+      localStorage.setItem("1nabiji_mandate_id", d.mandate_id);
+      syncMandateBadge();
+      appendMsg("agent", `⚡ შეიქმნა ახალი Solana x402 მანდატი: ${d.mandate_id} (ლიმიტი: 40/60 ₾).`);
+    }
+  } catch (e) {
+    alert("Failed to create Solana mandate: " + e);
+  }
+}
+
+async function loadHealth() {
+  try {
+    const r = await fetch("/agent/health");
+    const d = await r.json();
+    const b = document.getElementById("llmBadge");
+    b.textContent = d.llm_configured ? `LLM: ${d.llm_model}` : "LLM: deterministic fallback";
+    b.className = "badge " + (d.llm_configured ? "ok" : "warn");
+  } catch (e) {}
+  syncMandateBadge();
+  refreshSolanaBadge();
+}
+
+function appendMsg(role, text, meta) {
+  const box = document.getElementById("chatBox");
+  const div = document.createElement("div");
+  div.className = "msg " + role;
+  div.textContent = text;
+  if (meta) {
+    const m = document.createElement("div");
+    m.className = "meta";
+    m.innerHTML = meta;
+    div.appendChild(m);
+  }
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderX402Trace(data) {
+  const box = document.getElementById("x402TraceBox");
+  const steps = data.x402_trace || [];
+  if (!steps.length) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+  const labels = {
+    guard_ed25519_token: "1. Guard Ed25519 PaymentToken (NBG FX)",
+    merchant_http_402: "2. Merchant HTTP 402 + PAYMENT-REQUIRED",
+    solana_transfer_checked_memo: "3. Solana Devnet TransferChecked + SPL Memo",
+    merchant_5step_rpc_verify: "4. Merchant 5-Step RPC Verify → HTTP 200",
+  };
+  const rows = steps.map(s => {
+    const icon = s.ok ? "✅" : "❌";
+    const title = labels[s.step] || s.step;
+    const extra = [
+      s.amount_usdc != null ? `${Number(s.amount_usdc).toFixed(4)} USDC` : null,
+      s.network ? s.network : null,
+      s.tx_sig ? `TX: <code>${String(s.tx_sig).slice(0, 18)}…</code>` : null,
+      s.memo ? `Memo: <code>${s.memo}</code>` : null,
+      s.error ? `<span style="color:#fca5a5">${s.error}</span>` : null,
+    ].filter(Boolean).join(" • ");
+    return `<div style="padding:4px 0;border-bottom:1px solid #1e2948;">${icon} <b>${title}</b>${extra ? `<div style="color:var(--muted);font-size:11px;margin-left:18px;">${extra}</div>` : ""}</div>`;
+  }).join("");
+  const expLink = data.solana_explorer_url
+    ? `<div style="margin-top:6px;"><a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">🔗 Solana Devnet Explorer ↗</a></div>`
+    : "";
+  box.style.display = "block";
+  box.innerHTML = `<div style="font-weight:700;color:var(--accent);margin-bottom:4px;">⚡ x402 V2 Settlement Trace</div>${rows}${expLink}`;
+}
+
+function renderBasket(data) {
+  const box = document.getElementById("basketBox");
+  const btn = document.getElementById("confirmBtn");
+  if (data.mandate_id) {
+    localStorage.setItem("1nabiji_mandate_id", data.mandate_id);
+    syncMandateBadge();
+  }
+  renderX402Trace(data);
+  if (!data.basket) {
+    box.innerHTML = data.quarantine_flagged_count
+      ? `<span class="badge err">🛡️ Quarantine blocked ${data.quarantine_flagged_count} unsafe item(s)</span>`
+      : "კალათა ცარიელია.";
+    btn.disabled = true;
+    return;
+  }
+  lastBasket = data.basket;
+  const cleanLabel = (txt) => String(txt || "")
+    .replace(/[\u200b-\u200d\ufeff]+/g, "")
+    .replace(/\b\d{8,14}\b\s*[\/|\-–—]?\s*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const linesHtml = data.basket.lines.map(l => {
+    const rawName = (lastReplyLang === "en" || lastReplyLang === "ru")
+      ? (l.name_en || l.name_ka)
+      : (l.name_ka || l.name_en);
+    return `<li>${cleanLabel(rawName)} × ${l.quantity} — <b>${l.line_total_gel.toFixed(2)} ₾</b></li>`;
+  }).join("");
+  let statusHtml = "";
+  if (data.policy_decision) {
+    statusHtml = `<div style="margin-top:8px;">Policy: <b>${data.policy_decision}</b>`
+      + (data.payment_rail ? ` • Rail: <code>${data.payment_rail}</code>` : "")
+      + (data.payment_status ? ` • Payment: <b>${data.payment_status}</b>` : "")
+      + (data.amount_usdc != null ? ` • <b>${Number(data.amount_usdc).toFixed(4)} USDC</b>` : "")
+      + (data.hitl_request_id ? ` • HITL: <code>${data.hitl_request_id}</code> (<a href="/approve" style="color:#38bdf8">Open /approve</a>)` : "")
+      + (data.checkout_url ? ` • <a href="${data.checkout_url}" target="_blank" style="color:#86efac">Open Flitt Checkout ↗</a>` : "")
+      + (data.solana_explorer_url ? ` • <a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Devnet Explorer ↗</a>` : "")
+      + `</div>`;
+  }
+  if (data.order_id) document.getElementById("refOrderId").value = data.order_id;
+  if (data.pay_id) document.getElementById("refPayId").value = data.pay_id;
+  box.innerHTML = `
+    <div><b>${data.basket.venue_name}</b> • <code>${data.basket.cart_id}</code></div>
+    <ul style="margin:6px 0; padding-left:18px;">${linesHtml}</ul>
+    <div>მიტანა: ${data.basket.delivery_fee_gel.toFixed(2)} ₾ • <b>სულ: ${data.basket.total_gel.toFixed(2)} ₾</b></div>
+    <div style="font-size:11px;color:var(--muted);">cart_hash: ${data.basket.cart_hash}</div>
+    ${statusHtml}
+  `;
+  btn.disabled = !data.awaiting_confirmation;
+}
+
+async function sendMessage(confirmIntent) {
+  const inp = document.getElementById("chatInput");
+  const confirmWord = lastReplyLang === "en" ? "yes" : (lastReplyLang === "ru" ? "да" : "დიახ");
+  const msg = confirmIntent ? confirmWord : inp.value.trim();
+  if (!msg) return;
+  if (!confirmIntent) inp.value = "";
+  appendMsg("user", msg);
+
+  const payload = {
+    session_id: sessionId,
+    message: msg,
+    language: "auto",
+    mandate_id: getMandateId() || null,
+    preferred_rail: document.getElementById("preferredRail").value,
+    confirm_intent: confirmIntent,
+    checkout_mode: document.getElementById("checkoutMode").value,
+    simulate_bank_error: document.getElementById("simBankErr").value,
+  };
+  const r = await fetch("/agent/chat", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload),
+  });
+  const data = await r.json();
+  // Keep both languages (our bilingual toggle) AND upstream's language-aware
+  // selection, so either UI path works.
+  lastReplyKa = data.reply_ka || data.reply_en || "";
+  lastReplyEn = data.reply_en || "";
+  lastReplyLang = data.language || "ka";
+  lastReplyText = (
+    lastReplyLang === "en"
+      ? (data.reply_en || data.reply_ka)
+      : lastReplyLang === "ru"
+        ? (data.reply_ru || data.reply_en || data.reply_ka)
+        : (data.reply_ka || data.reply_en)
+  ) || "";
+  const metaParts = [
+    `model: ${data.model}`,
+    data.policy_decision ? `policy: ${data.policy_decision}` : null,
+    data.payment_rail ? `rail: ${data.payment_rail}` : null,
+    data.solana_explorer_url ? `<a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Explorer ↗</a>` : null,
+    data.quarantine_flagged_count ? `quarantine_blocked: ${data.quarantine_flagged_count}` : null,
+  ].filter(Boolean).join(" • ");
+  appendMsg("agent", replyText, metaParts);
+  renderBasket(data);
+  speakReply(lastReplyKa, "ka");
+}
+
+/* TTS through the voice gateway: /api/voice/tts/stream (mp3 chunks) with a
+   browser SpeechSynthesis fallback when no provider is configured. */
+let currentAudio = null;
+async function speakReply(text, lang) {
+  if (!text) return;
+  try {
+    if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+    const r = await fetch("/api/voice/tts/stream", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ text, language: lang || "ka", provider: "auto" }),
+    });
+    if (!r.ok) { browserSpeak(text, lang); return; }
+    const blob = await r.blob();
+    if (!blob.size) { browserSpeak(text, lang); return; }
+    currentAudio = new Audio(URL.createObjectURL(blob));
+    await currentAudio.play();
+  } catch (e) {
+    browserSpeak(text, lang);
+  }
+}
+
+function browserSpeak(text, lang) {
+  if (!("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang === "ka" ? "ka-GE" : (lang === "ru" ? "ru-RU" : "en-US");
+  window.speechSynthesis.speak(u);
+}
+
+function quickSend(txt) {
+  document.getElementById("chatInput").value = txt;
+  sendMessage(false);
+}
+
+function confirmBasket() {
+  sendMessage(true);
+}
+
+function resetSession() {
+  sessionId = "senior_" + Math.random().toString(36).slice(2, 8);
+  localStorage.setItem("1nabiji_session_id", sessionId);
+  lastBasket = null;
+  document.getElementById("basketBox").textContent = "კალათა ჯერ ცარიელია.";
+  document.getElementById("x402TraceBox").style.display = "none";
+  document.getElementById("confirmBtn").disabled = true;
+  appendMsg("agent", "ახალი სესია დაწყებულია (" + sessionId + ").");
+}
+
+async function restoreSessionHistory() {
+  try {
+    const [hr, sr] = await Promise.all([
+      fetch(`/agent/history/${encodeURIComponent(sessionId)}`),
+      fetch(`/agent/sessions/${encodeURIComponent(sessionId)}`),
+    ]);
+    if (!hr.ok) return;
+    const hd = await hr.json();
+    const sd = sr.ok ? await sr.json() : {};
+    const msgs = hd.messages || [];
+    if (msgs.length > 0) {
+      const box = document.getElementById("chatBox");
+      box.innerHTML = "";
+      for (const m of msgs) {
+        const role = m.role === "user" ? "user" : "agent";
+        const metaParts = role === "agent"
+          ? [
+              m.model ? `model: ${m.model}` : null,
+              m.latency_ms ? `${m.latency_ms}ms` : null,
+              m.policy_decision ? `policy: ${m.policy_decision}` : null,
+            ].filter(Boolean).join(" • ")
+          : (m.channel === "phone_call" ? "📞 phone_call" : null);
+        appendMsg(role, m.text, metaParts || null);
+        if (role === "agent") {
+          lastReplyText = m.text;
+          lastReplyLang = m.language || "ka";
+        }
+      }
+    }
+    if (sd && sd.pending_basket) {
+      renderBasket({
+        basket: sd.pending_basket,
+        mandate_id: sd.mandate_id,
+        awaiting_confirmation: true,
+      });
+    }
+  } catch (e) {}
+}
+
+function speakLast() {
+  if (!lastReplyText || !("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(lastReplyText);
+  u.lang = lastReplyLang === "en" ? "en-US" : (lastReplyLang === "ru" ? "ru-RU" : "ka-GE");
+  window.speechSynthesis.speak(u);
+}
+
+async function toggleMic() {
+  const btn = document.getElementById("micBtn");
+  if (mediaRec && mediaRec.state === "recording") {
+    mediaRec.stop();
+    btn.textContent = "🎙️ ხმა (STT)";
+    return;
+  }
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioChunks = [];
+      mediaRec = new MediaRecorder(stream);
+      mediaRec.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+      mediaRec.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(audioChunks, { type: "audio/webm" });
+        const fd = new FormData();
+        fd.append("file", blob, "voice.webm");
+        fd.append("language", "ka");
+        const r = await fetch("/agent/stt", { method: "POST", body: fd });
+        if (r.ok) {
+          const stt = await r.json();
+          document.getElementById("chatInput").value = stt.text;
+          sendMessage(false);
+        } else {
+          alert("Whisper STT unavailable; type message or use browser SpeechRecognition.");
+        }
+      };
+      mediaRec.start();
+      btn.textContent = "⏹️ Stop Rec";
+      return;
+    } catch (e) {}
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert("Browser microphone / SpeechRecognition unavailable"); return; }
+  const rec = new SR();
+  rec.lang = "ka-GE";
+  rec.onresult = ev => {
+    document.getElementById("chatInput").value = ev.results[0][0].transcript;
+    sendMessage(false);
+  };
+  rec.start();
+}
+
+function makeFallbackPngBase64() {
+  const c = document.createElement("canvas");
+  c.width = 48; c.height = 48;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#e2e8f0"; ctx.fillRect(0, 0, 48, 48);
+  ctx.fillStyle = "#ef4444"; ctx.fillRect(10, 14, 28, 20);
+  return c.toDataURL("image/png");
+}
+
+async function submitVisionRefund() {
+  const fileEl = document.getElementById("refFile");
+  let b64 = "";
+  let mime = "image/png";
+  if (fileEl.files && fileEl.files[0]) {
+    const f = fileEl.files[0];
+    mime = f.type || "image/png";
+    b64 = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = rej;
+      r.readAsDataURL(f);
+    });
+  } else {
+    b64 = makeFallbackPngBase64();
+  }
+  const payload = {
+    order_id: document.getElementById("refOrderId").value.trim() || "ord_demo_1",
+    pay_id: document.getElementById("refPayId").value.trim() || null,
+    mandate_id: getMandateId() || "ap2_missing",
+    requested_refund_gel: parseFloat(document.getElementById("refAmount").value || "4.5"),
+    image_base64: b64,
+    image_mime: mime,
+    user_note: document.getElementById("refNote").value.trim(),
+    execute_refund: Boolean(document.getElementById("refPayId").value.trim()),
+  };
+  const r = await fetch("/agent/refund", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload),
+  });
+  document.getElementById("visionOut").textContent = JSON.stringify(await r.json(), null, 2);
+}
+
+loadHealth();
+restoreSessionHistory();
+</script>
+</body>
+</html>
