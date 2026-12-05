@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.13.4",
+  "checkpoint_id": "01M945HFJK4CVBPBTJTQG3KWZX",
+  "session_id": "01a24855-e9ea-7709-b9fc-789a0fcaf705",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T22:35:08.906021007Z",
+  "branch": "master",
+  "checkpoints_count": 4,
+  "save_step_count": 4,
+  "files_touched": [
+    "backend/app/channels/telegram/TELEGRAM.md"
+  ],
+  "agent": "Pi",
+  "model": "deepseek-v4.1-flash",
+  "turn_id": "1de1b0839211",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 35331,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 146944,
+    "output_tokens": 2834,
+    "api_call_count": 11
+  },
+  "session_token_usage": {
+    "input_tokens": 35331,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 146944,
+    "output_tokens": 2834,
+    "api_call_count": 11
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 1,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}
