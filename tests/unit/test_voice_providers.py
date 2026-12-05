@@ -132,33 +132,6 @@ def test_groq_default_stt_model_is_whisper_large_v3(monkeypatch) -> None:
     assert GroqWhisperProvider().model == "whisper-large-v3"
 
 
-def test_edge_tts_fallback_used_when_elevenlabs_fails_401(monkeypatch) -> None:
-    import asyncio
-    from app.voice.providers import EdgeTTSProvider
-    from app.voice.service import voice_service
-
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_real_key")
-
-    async def _failing_eleven(self, *, text: str, language: str):
-        raise VoiceError("tts failed: HTTP 401: detected_unusual_activity")
-        yield b""
-
-    async def _fake_edge(self, *, text: str, language: str):
-        assert language == "ka"
-        assert "ლარი" in text
-        yield b"ID3fake_mp3_georgian"
-
-    monkeypatch.setattr(ElevenLabsProvider, "tts_stream", _failing_eleven)
-    monkeypatch.setattr(EdgeTTSProvider, "tts_stream", _fake_edge)
-
-    async def _collect() -> bytes:
-        stream = await voice_service.tts_stream(text="✅ გადახდილია 6.69 ₾", language="ka")
-        assert stream is not None
-        return b"".join([c async for c in stream])
-
-    assert asyncio.run(_collect()) == b"ID3fake_mp3_georgian"
-
-
 def test_tts_stream_respects_none_override(monkeypatch) -> None:
     import asyncio
     from app.voice.service import voice_service

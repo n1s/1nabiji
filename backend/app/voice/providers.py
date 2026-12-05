@@ -36,10 +36,6 @@ from typing import Any, Protocol, runtime_checkable
 
 import httpx
 
-try:
-    import edge_tts  # type: ignore[import-untyped]
-except Exception:  # pragma: no cover - optional if uninstalled
-    edge_tts = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -240,68 +236,6 @@ class ElevenLabsProvider:
 # --------------------------------------------------------------------------- #
 # Edge Neural TTS (keyless Georgian/Russian/English fallback)
 # --------------------------------------------------------------------------- #
-class EdgeTTSProvider:
-    """Microsoft Edge Neural TTS fallback (ka-GE-EkaNeural, zero API key needed)."""
-
-    name = "edge_tts"
-
-    def voice_for(self, language: str) -> str:
-        env_key = f"EDGE_TTS_VOICE_{(language or 'ka').upper()}"
-        return os.getenv(env_key, "").strip() or _EDGE_VOICES.get(language, _EDGE_VOICES["ka"])
-
-    @property
-    def configured(self) -> bool:
-        return edge_tts is not None
-
-    @property
-    def georgian_capable(self) -> bool:
-        return True
-
-    def health(self) -> dict[str, Any]:
-        return {
-            "provider": self.name,
-            "configured": self.configured,
-            "tts_model": self.voice_for("ka"),
-            "georgian_capable": self.georgian_capable,
-        }
-
-    async def tts_stream(self, *, text: str, language: str) -> AsyncIterator[bytes]:
-        if edge_tts is None:
-            raise VoiceError("edge_tts_not_installed")
-        spoken = prepare_speech_text(text, language)
-        if not spoken:
-            raise VoiceError("edge_tts_empty_text")
-        voice = self.voice_for(language)
-        try:
-            comm = edge_tts.Communicate(spoken, voice, connect_timeout=6, receive_timeout=15)
-            emitted = False
-            async for chunk in comm.stream():
-                if chunk.get("type") == "audio":
-                    data = chunk.get("data") or b""
-                    if data:
-                        emitted = True
-                        yield data
-            if not emitted:
-                raise VoiceError("edge_tts_empty_audio")
-        except VoiceError:
-            raise
-        except Exception as exc:
-            raise VoiceError(f"edge_tts failed: {exc}") from exc
-
-    async def tts_synthesize(self, *, text: str, language: str) -> bytes:
-        return b"".join([c async for c in self.tts_stream(text=text, language=language)])
-
-    async def tts_base64(self, *, text: str, language: str) -> dict[str, Any]:
-        audio = await self.tts_synthesize(text=text, language=language)
-        return {
-            "audio_base64": base64.b64encode(audio).decode("ascii"),
-            "mime_type": "audio/mpeg",
-            "provider": self.name,
-            "model": self.voice_for(language),
-            "language": language,
-        }
-
-
 # --------------------------------------------------------------------------- #
 # Groq Whisper (STT only)
 # --------------------------------------------------------------------------- #

@@ -23,7 +23,6 @@ from typing import Any
 
 from app.voice.providers import (
     GEORGIAN_TTS_MODELS,
-    EdgeTTSProvider,
     VoiceError,
     prepare_speech_text,
     provider_matrix,
@@ -49,7 +48,8 @@ async def _prime_stream(raw_iter: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
     """Pull the first non-empty audio chunk before committing HTTP 200.
 
     Raises VoiceError if the provider fails before emitting audio so we can
-    transparently fall back to Edge Neural TTS instead of sending a 0-byte MP3.
+    return None when no provider is configured, so the UI falls back to the
+    browser's speech synthesis instead of playing a 0-byte MP3.
     """
     first_chunk = b""
     try:
@@ -96,12 +96,10 @@ class VoiceGatewayService:
     def health(self) -> dict[str, Any]:
         stt = select_stt_provider()
         tts = select_tts_provider()
-        edge = EdgeTTSProvider()
         return {
             "ok": True,
             "stt_provider": getattr(stt, "name", None),
             "tts_provider": getattr(tts, "name", None),
-            "tts_fallback_provider": edge.name if edge.configured else None,
             "providers": provider_matrix(),
             "georgian_tts_models": sorted(GEORGIAN_TTS_MODELS),
             "supported_languages": ["ka", "ru", "en"],
@@ -135,16 +133,10 @@ class VoiceGatewayService:
     def _tts_candidates(self, provider: str = "auto") -> list[Any]:
         if _tts_explicitly_disabled(provider):
             return []
-        req = (provider or "").strip().lower()
-        edge = EdgeTTSProvider()
-        if req == "edge_tts":
-            return [edge] if edge.configured else []
         candidates: list[Any] = []
         chosen = select_tts_provider(provider)
         if chosen is not None:
             candidates.append(chosen)
-        if edge.configured:
-            candidates.append(edge)
         return candidates
 
     async def synthesize(
@@ -155,8 +147,8 @@ class VoiceGatewayService:
         voice_id: str | None = None,
         provider: str = "auto",
     ) -> dict[str, Any]:
-        """Buffered TTS (base64). Uses ElevenLabs when active, falls back to Edge
-        Neural TTS (ka-GE-EkaNeural), and finally browser Web Speech if offline."""
+        """Buffered TTS (base64) from the configured provider (ElevenLabs),
+        or the browser Web-Speech fallback payload when none is configured."""
         spoken = prepare_speech_text(text, language)
         for cand in self._tts_candidates(provider):
             try:
@@ -179,8 +171,8 @@ class VoiceGatewayService:
     async def tts_stream(
         self, *, text: str, language: str = "ka", provider: str = "auto"
     ) -> AsyncIterator[bytes] | None:
-        """Streaming TTS for progressive playback. Falls back from ElevenLabs to
-        Edge Neural TTS (ka-GE-EkaNeural); returns None only if offline/disabled."""
+        """Streaming TTS for progressive playback. Returns None when no provider
+        is configured, so the caller falls back to browser speech."""
         spoken = prepare_speech_text(text, language)
         for cand in self._tts_candidates(provider):
             try:
