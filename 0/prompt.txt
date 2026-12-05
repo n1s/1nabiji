@@ -1,0 +1,34 @@
+what dir structure should have this repo?
+
+---
+
+what dir structure should have this repo?
+
+---
+
+ok go
+
+---
+
+ok go. just create dir structure do not create many files
+
+---
+
+commit and push
+
+---
+
+agents added about libs and data what do you tink
+
+---
+
+lets discuss the strucutre first.
+so we have main components. each agent witll be contributing to each section:
+telegram/APP/UI/Frontend - for managing limits categories shops history biometrics confirmations
+voice for handling TTS STT 
+Data and backend 
+explain
+
+---
+
+ok do it
