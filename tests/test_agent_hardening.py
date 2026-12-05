@@ -13,6 +13,7 @@ from agent.intent import MAX_ITEM_QTY, RequestedItemSpec, is_strict_confirmation
 from agent.models import BasketLineSummary, BasketSummary
 from agent.planner import ALLOWED_CANONICAL_MERCHANTS, ShoppingPlannerAgent
 from agent.quarantine import QuarantineExtractor
+from agent.storage import AgentHistoryDatabase
 from app import main as app_main
 from guard import main as guard_main
 from guard.audit_log import GuardDatabase
@@ -197,6 +198,7 @@ def hardened_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     planner = ShoppingPlannerAgent(
         clients=ag_clients,
         quarantine=q_ext,
+        db=AgentHistoryDatabase(tmp_path / "agent_history.db"),
         api_key="",
         base_url="",
         model="deterministic-planner",

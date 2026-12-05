@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,6 +28,7 @@ from agent.models import (
     QuarantinedProduct,
 )
 from agent.quarantine import QuarantineExtractor
+from agent.storage import AgentHistoryDatabase
 
 logger = logging.getLogger("zaricart.agent.planner")
 
@@ -168,6 +170,10 @@ def _extract_search_queries(message: str) -> list[str]:
 @dataclass
 class AgentSessionState:
     session_id: str
+    channel: str = "web_chat"
+    caller_phone: str | None = None
+    user_id: str = "parent_tbilisi_nino"
+    language: str = "auto"
     mandate_id: str | None = None
     delivery_address: str = "Tbilisi, Rustaveli Ave 12"
     history: list[dict[str, Any]] = field(default_factory=list)
@@ -189,6 +195,7 @@ class ShoppingPlannerAgent:
         *,
         clients: AgentStoreAndPolicyClient | None = None,
         quarantine: QuarantineExtractor | None = None,
+        db: AgentHistoryDatabase | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
         model: str | None = None,
@@ -199,6 +206,7 @@ class ShoppingPlannerAgent:
         self.quarantine = quarantine or QuarantineExtractor(
             api_key=api_key, base_url=base_url, model=model, use_llm=use_llm
         )
+        self.db = db or AgentHistoryDatabase(settings.db_path)
         self.llm_profile = (llm_profile or settings.llm_profile).strip().lower()
         self.api_key = (api_key if api_key is not None else settings.openai_api_key).strip()
         self.base_url = (base_url if base_url is not None else settings.openai_base_url).strip()
@@ -253,11 +261,74 @@ class ShoppingPlannerAgent:
             kw["base_url"] = self.base_url
         return AsyncOpenAI(**kw)
 
+    def _hydrate_session_from_db(self, session_id: str) -> AgentSessionState | None:
+        row = self.db.load_session_row(session_id)
+        if not row:
+            return None
+        try:
+            raw_specs = json.loads(row.get("active_specs_json") or "[]")
+            active_specs = [RequestedItemSpec(**sp) for sp in raw_specs]
+        except Exception:
+            active_specs = []
+        try:
+            pending_basket = (
+                BasketSummary.model_validate_json(row["pending_basket_json"])
+                if row.get("pending_basket_json")
+                else None
+            )
+        except Exception:
+            pending_basket = None
+        try:
+            raw_safe = json.loads(row.get("safe_products_json") or "{}")
+            safe_products = {
+                str(k): QuarantinedProduct.model_validate(v)
+                for k, v in raw_safe.items()
+            }
+        except Exception:
+            safe_products = {}
+        try:
+            history = json.loads(row.get("history_json") or "[]")
+        except Exception:
+            history = []
+
+        return AgentSessionState(
+            session_id=str(row["session_id"]),
+            channel=str(row.get("channel") or "web_chat"),
+            caller_phone=row.get("caller_phone"),
+            user_id=str(row.get("user_id") or "parent_tbilisi_nino"),
+            language=str(row.get("language") or "auto"),
+            mandate_id=row.get("mandate_id"),
+            delivery_address=str(row.get("delivery_address") or "Tbilisi, Rustaveli Ave 12"),
+            history=history,
+            last_safe_products=safe_products,
+            pending_basket=pending_basket,
+            active_specs=active_specs,
+            preferred_merchant=row.get("preferred_merchant"),
+            last_transcript=str(row.get("last_transcript") or ""),
+            last_order_id=row.get("last_order_id"),
+            last_price_comparison_ka=str(row.get("last_price_comparison_ka") or ""),
+            last_price_comparison_en=str(row.get("last_price_comparison_en") or ""),
+        )
+
     def _get_session(self, session_id: str, req: AgentChatRequest) -> AgentSessionState:
-        st = self.sessions.get(session_id)
+        resolved_session_id = session_id
+        if session_id == "auto_phone" and req.caller_phone:
+            existing_id = self.db.find_latest_session_by_phone(req.caller_phone)
+            resolved_session_id = existing_id or f"phone_{uuid.uuid4().hex[:10]}"
+        st = self.sessions.get(resolved_session_id)
         if not st:
-            st = AgentSessionState(session_id=session_id)
-            self.sessions[session_id] = st
+            st = self._hydrate_session_from_db(resolved_session_id) or AgentSessionState(
+                session_id=resolved_session_id
+            )
+            self.sessions[resolved_session_id] = st
+        if req.channel:
+            st.channel = req.channel
+        if req.caller_phone:
+            st.caller_phone = req.caller_phone
+        if req.user_id:
+            st.user_id = req.user_id
+        if req.language != "auto":
+            st.language = req.language
         if req.mandate_id:
             st.mandate_id = req.mandate_id
         if req.delivery_address:
@@ -1331,7 +1402,42 @@ class ShoppingPlannerAgent:
         )
 
     async def chat(self, req: AgentChatRequest) -> AgentChatResponse:
+        t0 = time.perf_counter()
         st = self._get_session(req.session_id, req)
+        pre_lang = _detect_lang(req.message, req.language)
+        pre_turn = parse_user_turn(
+            req.message,
+            has_pending_basket=bool(st.pending_basket),
+            active_specs=st.active_specs,
+        )
+        session_lang = st.language if st.language != "auto" else pre_lang
+        self.db.ensure_session(
+            st.session_id,
+            channel=st.channel,
+            caller_phone=st.caller_phone,
+            user_id=st.user_id,
+            mandate_id=st.mandate_id,
+            language=session_lang,
+            delivery_address=st.delivery_address,
+        )
+        self.db.append_message(
+            session_id=st.session_id,
+            role="user",
+            text=req.message,
+            channel=st.channel,
+            language=pre_lang,
+            raw_stt_text=req.raw_stt_text,
+            audio_path=req.audio_path,
+            intent_action=pre_turn.action,
+            metadata={
+                "confirm_intent": req.confirm_intent,
+                "caller_phone": st.caller_phone,
+                "user_id": st.user_id,
+                "preferred_rail": req.preferred_rail,
+            },
+        )
+
+        prev_hist_len = len(st.history)
         graph = self._get_graph()
         out_state = await graph.ainvoke(
             {
@@ -1343,6 +1449,66 @@ class ShoppingPlannerAgent:
             }
         )
         resp = out_state.get("response")
-        if resp is not None:
-            return resp
-        return await self._deterministic_turn(req, st)
+        if resp is None:
+            resp = await self._deterministic_turn(req, st)
+
+        latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        if resp.language == "ru":
+            reply_text = resp.reply_ru or resp.reply_en or resp.reply_ka
+        elif resp.language == "en":
+            reply_text = resp.reply_en or resp.reply_ka or resp.reply_ru
+        else:
+            reply_text = resp.reply_ka or resp.reply_en or resp.reply_ru
+
+        if len(st.history) == prev_hist_len:
+            st.history.append({"role": "user", "content": req.message})
+            st.history.append({"role": "assistant", "content": reply_text})
+        st.history = st.history[-20:]
+
+        self.db.append_message(
+            session_id=st.session_id,
+            role="assistant",
+            text=reply_text,
+            channel=st.channel,
+            language=resp.language,
+            latency_ms=latency_ms,
+            intent_action=str(out_state.get("turn_action") or pre_turn.action),
+            model=resp.model,
+            used_llm=resp.used_llm,
+            cart_id=resp.basket.cart_id if resp.basket else None,
+            order_id=resp.order_id,
+            pay_id=resp.pay_id,
+            policy_decision=resp.policy_decision,
+            basket=resp.basket,
+            metadata={
+                "reply_ka": resp.reply_ka,
+                "reply_en": resp.reply_en,
+                "reply_ru": resp.reply_ru,
+                "awaiting_confirmation": resp.awaiting_confirmation,
+                "reason": resp.reason,
+                "hitl_request_id": resp.hitl_request_id,
+                "payment_status": resp.payment_status,
+                "payment_rail": resp.payment_rail,
+                "quarantine_flagged_count": resp.quarantine_flagged_count,
+                "tool_trace": resp.tool_trace,
+            },
+        )
+        self.db.save_session_state(
+            session_id=st.session_id,
+            channel=st.channel,
+            caller_phone=st.caller_phone,
+            user_id=st.user_id,
+            mandate_id=st.mandate_id,
+            language=resp.language if st.language == "auto" else st.language,
+            delivery_address=st.delivery_address,
+            preferred_merchant=st.preferred_merchant,
+            active_specs=st.active_specs,
+            pending_basket=st.pending_basket,
+            last_transcript=st.last_transcript,
+            last_order_id=st.last_order_id,
+            last_price_comparison_ka=st.last_price_comparison_ka,
+            last_price_comparison_en=st.last_price_comparison_en,
+            history=st.history,
+            last_safe_products=st.last_safe_products,
+        )
+        return resp

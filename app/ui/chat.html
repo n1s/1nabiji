@@ -254,7 +254,8 @@
 </div>
 
 <script>
-let sessionId = "senior_" + Math.random().toString(36).slice(2, 8);
+let sessionId = localStorage.getItem("zaricart_session_id") || ("senior_" + Math.random().toString(36).slice(2, 8));
+localStorage.setItem("zaricart_session_id", sessionId);
 let lastReplyText = "";
 let lastReplyLang = "ka";
 let lastBasket = null;
@@ -486,11 +487,51 @@ function confirmBasket() {
 
 function resetSession() {
   sessionId = "senior_" + Math.random().toString(36).slice(2, 8);
+  localStorage.setItem("zaricart_session_id", sessionId);
   lastBasket = null;
   document.getElementById("basketBox").textContent = "კალათა ჯერ ცარიელია.";
   document.getElementById("x402TraceBox").style.display = "none";
   document.getElementById("confirmBtn").disabled = true;
   appendMsg("agent", "ახალი სესია დაწყებულია (" + sessionId + ").");
+}
+
+async function restoreSessionHistory() {
+  try {
+    const [hr, sr] = await Promise.all([
+      fetch(`/agent/history/${encodeURIComponent(sessionId)}`),
+      fetch(`/agent/sessions/${encodeURIComponent(sessionId)}`),
+    ]);
+    if (!hr.ok) return;
+    const hd = await hr.json();
+    const sd = sr.ok ? await sr.json() : {};
+    const msgs = hd.messages || [];
+    if (msgs.length > 0) {
+      const box = document.getElementById("chatBox");
+      box.innerHTML = "";
+      for (const m of msgs) {
+        const role = m.role === "user" ? "user" : "agent";
+        const metaParts = role === "agent"
+          ? [
+              m.model ? `model: ${m.model}` : null,
+              m.latency_ms ? `${m.latency_ms}ms` : null,
+              m.policy_decision ? `policy: ${m.policy_decision}` : null,
+            ].filter(Boolean).join(" • ")
+          : (m.channel === "phone_call" ? "📞 phone_call" : null);
+        appendMsg(role, m.text, metaParts || null);
+        if (role === "agent") {
+          lastReplyText = m.text;
+          lastReplyLang = m.language || "ka";
+        }
+      }
+    }
+    if (sd && sd.pending_basket) {
+      renderBasket({
+        basket: sd.pending_basket,
+        mandate_id: sd.mandate_id,
+        awaiting_confirmation: true,
+      });
+    }
+  } catch (e) {}
 }
 
 function speakLast() {
@@ -588,6 +629,7 @@ async function submitVisionRefund() {
 }
 
 loadHealth();
+restoreSessionHistory();
 </script>
 </body>
 </html>

@@ -235,6 +235,30 @@
       </div>
     </div>
   </div>
+
+  <div class="card full">
+    <div class="row" style="justify-content:space-between;">
+      <h2>5. Parent Conversations &amp; Phone Call Transcripts (SQLite)</h2>
+      <div class="row">
+        <select id="histChannelFilter" onchange="refreshConversations()" style="width:auto;">
+          <option value="">All channels</option>
+          <option value="web_chat">web_chat</option>
+          <option value="phone_call">phone_call</option>
+          <option value="telegram">telegram</option>
+        </select>
+        <button class="ghost" onclick="refreshConversations()">🔄 Load Chats</button>
+      </div>
+    </div>
+    <div class="row" style="align-items:flex-start;">
+      <div id="convSessionsList" style="flex:1;min-width:320px;display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto;">
+        <div class="sub">Loading recent parent sessions...</div>
+      </div>
+      <div style="flex:1.4;min-width:340px;">
+        <div id="convDetailHeader" class="sub" style="margin-bottom:6px;">Select a session on the left to inspect transcript.</div>
+        <div id="convMessagesBox" style="background:#080d1a;border:1px solid var(--border);border-radius:8px;padding:10px;max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -449,6 +473,86 @@ async function refreshAll() {
     }
     sumEl.innerHTML = items.join("");
     document.getElementById("payOut").textContent = JSON.stringify(pd, null, 2);
+  } catch (e) {}
+
+  await refreshConversations();
+}
+
+let selectedSessionId = null;
+
+function escHtml(txt) {
+  return String(txt || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function refreshConversations() {
+  try {
+    const ch = document.getElementById("histChannelFilter").value;
+    const qs = ch ? `?limit=20&channel=${encodeURIComponent(ch)}` : "?limit=20";
+    const r = await fetch(`/agent/history${qs}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    const listEl = document.getElementById("convSessionsList");
+    const sessions = d.sessions || [];
+    if (!sessions.length) {
+      listEl.innerHTML = '<div class="sub">No saved conversations yet. Send a message in /chat or via phone_call channel.</div>';
+      return;
+    }
+    listEl.innerHTML = sessions.map(s => {
+      const chBadge = s.channel === "phone_call" ? "📞 phone_call" : escHtml(s.channel);
+      const phone = s.caller_phone ? ` • ${escHtml(s.caller_phone)}` : "";
+      const activeBorder = selectedSessionId === s.session_id ? "border-color:var(--accent);" : "";
+      return `
+        <div class="hitl-item" style="cursor:pointer;padding:9px 11px;${activeBorder}" onclick="loadConversationDetail('${escHtml(s.session_id)}')">
+          <div class="row" style="justify-content:space-between;">
+            <b><code>${escHtml(s.session_id)}</code></b>
+            <span class="badge">${chBadge} (${s.message_count})</span>
+          </div>
+          <div class="sub">${escHtml(s.language)}${phone} • ${s.has_pending_basket ? '🛒 pending basket' : (s.last_order_id ? '✅ ' + escHtml(s.last_order_id) : 'idle')}</div>
+          <div style="font-size:12px;color:var(--text);">${escHtml(s.last_message_preview || '')}</div>
+        </div>
+      `;
+    }).join("");
+    if (!selectedSessionId && sessions[0]) {
+      await loadConversationDetail(sessions[0].session_id);
+    }
+  } catch (e) {}
+}
+
+async function loadConversationDetail(sid) {
+  selectedSessionId = sid;
+  try {
+    const r = await fetch(`/agent/history/${encodeURIComponent(sid)}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    const s = d.session || {};
+    const hdr = document.getElementById("convDetailHeader");
+    hdr.textContent = `Session ${sid} • channel=${s.channel || 'web_chat'}${s.caller_phone ? ' • phone=' + s.caller_phone : ''} • messages=${(d.messages || []).length}`;
+    const box = document.getElementById("convMessagesBox");
+    const msgs = d.messages || [];
+    if (!msgs.length) {
+      box.innerHTML = '<div class="sub">No messages in this session.</div>';
+      return;
+    }
+    box.innerHTML = msgs.map(m => {
+      const bg = m.role === "user" ? "#1d3a68" : "#192340";
+      const meta = [
+        m.role,
+        m.intent_action ? `intent=${m.intent_action}` : null,
+        m.latency_ms ? `${m.latency_ms}ms` : null,
+        m.policy_decision ? `policy=${m.policy_decision}` : null,
+        m.raw_stt_text ? `STT="${m.raw_stt_text}"` : null,
+      ].filter(Boolean).map(escHtml).join(" • ");
+      return `
+        <div style="background:${bg};border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
+          <div style="font-size:13px;">${escHtml(m.text)}</div>
+          <div class="sub" style="font-size:11px;margin-top:3px;">${meta} • ${escHtml(m.created_at)}</div>
+        </div>
+      `;
+    }).join("");
   } catch (e) {}
 }
 

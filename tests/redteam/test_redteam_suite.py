@@ -11,6 +11,7 @@ from agent import main as agent_main
 from agent.clients import AgentStoreAndPolicyClient
 from agent.planner import ShoppingPlannerAgent
 from agent.quarantine import QuarantineExtractor
+from agent.storage import AgentHistoryDatabase
 from agent.vision import VisionDefectInspector
 from app import main as app_main
 from guard import main as guard_main
@@ -163,7 +164,12 @@ def redteam_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         policy_transport=transport,
     )
     planner = ShoppingPlannerAgent(
-        clients=ag_clients, quarantine=q_ext, api_key="", base_url="", use_llm=False
+        clients=ag_clients,
+        quarantine=q_ext,
+        db=AgentHistoryDatabase(tmp_path / "agent_history.db"),
+        api_key="",
+        base_url="",
+        use_llm=False,
     )
     vision = VisionDefectInspector(api_key="", base_url="", use_llm=False)
     monkeypatch.setattr(agent_main, "planner", planner)

@@ -9,6 +9,7 @@ from agent.models import (
     AgentChatRequest,
     AgentChatResponse,
     AgentLLMConfigRequest,
+    SessionHistoryResponse,
     VisionDefectRequest,
     VisionRefundResponse,
 )
@@ -25,6 +26,35 @@ async def facade_health() -> dict[str, Any]:
 @contract_router.post("/chat", response_model=AgentChatResponse)
 async def facade_chat(req: AgentChatRequest) -> AgentChatResponse:
     return await agent_main.agent_chat(req)
+
+
+@contract_router.get("/sessions/{session_id}")
+async def facade_get_session(session_id: str) -> dict[str, Any]:
+    return await agent_main.agent_get_session(session_id)
+
+
+@contract_router.get("/history")
+async def facade_list_history(
+    limit: int = 30,
+    offset: int = 0,
+    channel: str | None = None,
+    caller_phone: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    return await agent_main.agent_list_history(
+        limit=limit,
+        offset=offset,
+        channel=channel,
+        caller_phone=caller_phone,
+        user_id=user_id,
+    )
+
+
+@contract_router.get("/history/{session_id}", response_model=SessionHistoryResponse)
+async def facade_get_session_history(
+    session_id: str, limit: int = 200
+) -> SessionHistoryResponse:
+    return await agent_main.agent_get_session_history(session_id, limit=limit)
 
 
 @contract_router.post("/refund", response_model=VisionRefundResponse)
