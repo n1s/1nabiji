@@ -59,16 +59,31 @@ def _make_stage3_env(tmp_path: Path):
         state_path=tmp_path / "state.json",
         mode="sim",
     )
+    from agent import main as agent_main
+    from agent.storage import AgentHistoryDatabase
+    from guard import main as guard_main
+    from guard.audit_log import GuardDatabase
+    from guard.fx_feed import NBGFeedService
+
     orig_sol = solana_router.service
     orig_pay_db = payment_main.service.db
     orig_pay_del = payment_main.service.solana_delegate
     orig_pay_ref = payment_main.service.solana_refund_executor
     orig_esc_prov = merchant_main.ucp_service.escrow_target_provider
     orig_verifier = merchant_main.ucp_service.x402_verifier
+    orig_guard_db = guard_main.firewall.db
+    orig_guard_fx = guard_main.firewall.fx
+    orig_agent_db = agent_main.planner.db
+    orig_agent_sessions = agent_main.planner.sessions
 
+    test_guard_db = GuardDatabase(tmp_path / "guard_ms_test.db")
     solana_router.service = isolated_sol
     payment_main.service.db = PaymentDatabase(tmp_path / "payment_ms_test.db", "rec_ms_test")
     merchant_main.ucp_service.x402_verifier = X402OnChainVerifier(rpc=isolated_sol.rpc)
+    guard_main.firewall.db = test_guard_db
+    guard_main.firewall.fx = NBGFeedService(test_guard_db)
+    agent_main.planner.db = AgentHistoryDatabase(tmp_path / "agent_ms_test.db")
+    agent_main.planner.sessions = {}
     app = create_monolith_app()
     client = TestClient(app)
 
@@ -79,6 +94,10 @@ def _make_stage3_env(tmp_path: Path):
         payment_main.service.solana_refund_executor = orig_pay_ref
         merchant_main.ucp_service.escrow_target_provider = orig_esc_prov
         merchant_main.ucp_service.x402_verifier = orig_verifier
+        guard_main.firewall.db = orig_guard_db
+        guard_main.firewall.fx = orig_guard_fx
+        agent_main.planner.db = orig_agent_db
+        agent_main.planner.sessions = orig_agent_sessions
 
     return isolated_sol, client, cleanup
 

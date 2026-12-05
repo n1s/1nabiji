@@ -400,12 +400,33 @@ class UCPService:
                 )
             )
 
-        # Sort by highest coverage first; if user wanted ALL items most_expensive, prefer highest total, else lowest total
+        def _store_name_match_count(entry: StoreComparisonEntry) -> int:
+            score = 0
+            for ln in entry.lines:
+                if not ln.matched or ln.item is None:
+                    continue
+                q_tokens = [t for t in _tokenize((ln.requested_query or "").lower()) if len(t) >= 2]
+                if not q_tokens:
+                    continue
+                name_txt = f"{ln.item.name.en or ''} {ln.item.name.ka or ''}".lower()
+                if all(
+                    any(_term_matches(st, name_txt) for st in _synonym_group_for_token(tok))
+                    for tok in q_tokens
+                ):
+                    score += 1
+            return score
+
+        # Sort by highest coverage first, then exact product-name matches (so category breadcrumbs don't beat real items);
+        # if user wanted ALL items most_expensive, prefer highest total, else lowest total.
         all_expensive = bool(req.price_prefs) and len(req.price_prefs) == len(req.queries) and all(
             p == "most_expensive" for p in req.price_prefs
         )
         store_entries.sort(
-            key=lambda s: (-s.covered_count, -s.total_tetri if all_expensive else s.total_tetri)
+            key=lambda s: (
+                -s.covered_count,
+                -_store_name_match_count(s),
+                -s.total_tetri if all_expensive else s.total_tetri,
+            )
         )
 
         rec = store_entries[0] if store_entries and store_entries[0].covered_count > 0 else None

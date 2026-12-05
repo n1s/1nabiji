@@ -76,16 +76,30 @@ def _make_isolated_env(tmp_path: Path):
         state_path=tmp_path / "state.json",
         mode="sim",
     )
+    from agent import main as agent_main
+    from agent.storage import AgentHistoryDatabase
+    from guard.audit_log import GuardDatabase
+    from guard.fx_feed import NBGFeedService
+
     orig_sol = solana_router.service
     orig_pay_db = payment_main.service.db
     orig_pay_del = payment_main.service.solana_delegate
     orig_pay_ref = payment_main.service.solana_refund_executor
     orig_esc_prov = merchant_main.ucp_service.escrow_target_provider
     orig_verifier = merchant_main.ucp_service.x402_verifier
+    orig_guard_db = guard_main.firewall.db
+    orig_guard_fx = guard_main.firewall.fx
+    orig_agent_db = agent_main.planner.db
+    orig_agent_sessions = agent_main.planner.sessions
 
+    test_guard_db = GuardDatabase(tmp_path / "guard_x402_test.db")
     solana_router.service = isolated_sol
     payment_main.service.db = PaymentDatabase(tmp_path / "payment_x402_test.db", "rec_test")
     merchant_main.ucp_service.x402_verifier = X402OnChainVerifier(rpc=isolated_sol.rpc)
+    guard_main.firewall.db = test_guard_db
+    guard_main.firewall.fx = NBGFeedService(test_guard_db)
+    agent_main.planner.db = AgentHistoryDatabase(tmp_path / "agent_x402_test.db")
+    agent_main.planner.sessions = {}
     app = create_monolith_app()
     client = TestClient(app)
 
@@ -96,6 +110,10 @@ def _make_isolated_env(tmp_path: Path):
         payment_main.service.solana_refund_executor = orig_pay_ref
         merchant_main.ucp_service.escrow_target_provider = orig_esc_prov
         merchant_main.ucp_service.x402_verifier = orig_verifier
+        guard_main.firewall.db = orig_guard_db
+        guard_main.firewall.fx = orig_guard_fx
+        agent_main.planner.db = orig_agent_db
+        agent_main.planner.sessions = orig_agent_sessions
 
     return isolated_sol, client, cleanup
 
@@ -265,7 +283,9 @@ def test_x402_v2_checkout_402_challenge_200_settle_refund_and_freeze(tmp_path: P
         )
         assert c2.status_code == 200
         c2d = c2.json()
-        assert c2d["policy_decision"] == "APPROVED"
+        assert c2d["policy_decision"] == "APPROVED", (
+            f"decision={c2d.get('policy_decision')} reason={c2d.get('reason')} reply={c2d.get('reply_en')} basket={c2d.get('basket')}"
+        )
         assert c2d["payment_rail"] == "solana_x402_escrow"
         assert c2d["solana_tx_sig"]
         assert len(c2d["x402_trace"]) == 4

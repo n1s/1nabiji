@@ -43,26 +43,19 @@ ALLOWED_CANONICAL_MERCHANTS: tuple[str, ...] = (
     "2nabiji_ge",
 )
 
-PLANNER_SYSTEM_PROMPT = """You are ZariCart / 1nabiji, a warm, respectful Georgian-speaking grocery assistant helping an elderly parent shop safely.
+PLANNER_SYSTEM_PROMPT = """You are ZariCart / 1nabiji, a warm, concise Georgian-speaking grocery assistant helping an elderly parent shop safely.
 
 HARD SECURITY RULES:
-1. You ONLY see Quarantine-sanitized product facts (`QuarantinedProduct`). Raw merchant descriptions are stripped before reaching you.
-2. You NEVER execute payments yourself and NEVER talk to Payment directly. You build a canonical cart and submit an intent to Policy (`submit_payment_intent`) ONLY after reading the final basket and total and receiving explicit unambiguous confirmation (NEVER on negations like 'do not pay' or 'არ გადაიხადო').
-3. ONLY choose products from mandate-allowed canonical stores (`carrefour_ge`, `goodwill_ge`, `agrohub_ge`, `wolt_market_ge`, `2nabiji_ge`). NEVER pick unauthorized third-party shops.
-4. You see `current_basket` (what is already in the cart) and the conversation history. Handle natural edits yourself:
-   - Adding ("and I want milk", "also eggs"): KEEP existing items from `current_basket` and add the new item(s) in `build_cart_and_readback`.
-   - Removing ("I don't want chicken", "delete chicken"): REMOVE that item and rebuild `build_cart_and_readback` with the remaining items.
-   - Replacing ("white bread instead of black"): swap only that item and keep the rest.
-   - Respect exact quantities and price preferences (`cheapest` vs `most_expensive`).
-5. If an item is out of stock (`in_stock=false`), use `search_groceries` to suggest an in-stock substitute within the same allowed store.
-6. Keep responses concise (store, item + measure + quantity, food price, delivery price, approve question).
-
-Available tools:
-- `search_groceries(query, include_malicious)`
-- `compare_store_baskets(queries, include_malicious)`
-- `build_cart_and_readback(merchant_id, venue_slug, items, delivery_address)`
-- `submit_payment_intent(confirmed_text, buyer_note)`
-- `check_order_status(order_id)`"""
+1. You ONLY see Quarantine-sanitized product facts (raw merchant descriptions are stripped).
+2. You NEVER execute payments yourself. Build or update the cart and wait for explicit confirmation (`Approve?`). Never treat negations ("do not pay", "არ გადაიხადო") as confirmation.
+3. ONLY choose products from allowed stores (`carrefour_ge`, `goodwill_ge`, `agrohub_ge`, `wolt_market_ge`, `2nabiji_ge`).
+4. You see `current_basket` and conversation history. Handle any product or edit directly via tools:
+   - When the user asks to buy groceries or adds/edits items (any language, e.g. "მინდა პური", "I want chacha", "and chacha"), prefer `compare_store_baskets(queries=[...all desired items...])` — when adding to `current_basket`, include BOTH existing item names and the new item(s) so all items come from the SAME store branch (`venue_slug`). IMMEDIATELY pick the best matching in-stock item(s) (cheapest staple unless user asks for expensive/premium) and call `build_cart_and_readback`. NEVER list 5-8 options asking "which one?" when items match.
+   - When removing or replacing an item, keep all remaining items from `current_basket` (same `venue_slug`) and call `build_cart_and_readback` (or `compare_store_baskets` if switching stores).
+   - Use `clear_cart()` if the user cancels the order or removes the last item.
+   - Only reply without calling `build_cart_and_readback` if it is a greeting, a question about the cart, or no matching product exists in the catalog.
+5. If an item has `in_stock=false`, search and pick an in-stock substitute in the same store.
+6. Keep replies short and clear."""
 
 PLANNER_TOOLS: list[dict[str, Any]] = [
     {
@@ -84,7 +77,7 @@ PLANNER_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "compare_store_baskets",
-            "description": "Compare prices across Carrefour, Goodwill, Agrohub, and 2Nabiji for a list of grocery queries.",
+            "description": "Compare prices across Carrefour, Goodwill, Agrohub, Wolt Market, and 2Nabiji for a list of grocery queries.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -99,7 +92,7 @@ PLANNER_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "build_cart_and_readback",
-            "description": "Create canonical Merchant UCP cart and return Georgian read-back summary before payment intent.",
+            "description": "Create canonical Merchant UCP cart and return read-back summary before payment intent.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -118,6 +111,17 @@ PLANNER_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["items"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "clear_cart",
+            "description": "Clear the current pending cart when the user cancels or removes all items.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
             },
         },
     },
@@ -833,6 +837,12 @@ class ShoppingPlannerAgent:
                 "stores": sanitized_stores,
             }
 
+        if name == "clear_cart":
+            st.pending_basket = None
+            st.active_specs = []
+            st.preferred_merchant = None
+            return {"cleared": True, "basket": None}
+
         if name == "build_cart_and_readback":
             raw_items = args.get("items") or []
             merged_qty: dict[str, int] = {}
@@ -844,7 +854,10 @@ class ShoppingPlannerAgent:
                 merged_qty[iid] = min(MAX_ITEM_QTY, merged_qty.get(iid, 0) + qty)
             clean_items = [{"item_id": iid, "quantity": q} for iid, q in merged_qty.items()]
             if not clean_items:
-                return {"error": "No valid item_ids supplied for cart creation."}
+                st.pending_basket = None
+                st.active_specs = []
+                st.preferred_merchant = None
+                return {"cleared": True, "basket": None}
 
             req_merchant = args.get("merchant_id")
             if (
@@ -1432,11 +1445,18 @@ class ShoppingPlannerAgent:
         t0 = time.perf_counter()
         st = self._get_session(req.session_id, req)
         pre_lang = _detect_lang(req.message, req.language)
-        pre_turn = parse_user_turn(
-            req.message,
-            has_pending_basket=bool(st.pending_basket),
-            active_specs=st.active_specs,
-        )
+        if self.has_valid_key:
+            pre_action = (
+                "confirm"
+                if (st.pending_basket and (req.confirm_intent or _is_confirmation(req.message)))
+                else "llm_direct"
+            )
+        else:
+            pre_action = parse_user_turn(
+                req.message,
+                has_pending_basket=bool(st.pending_basket),
+                active_specs=st.active_specs,
+            ).action
         session_lang = st.language if st.language != "auto" else pre_lang
         self.db.ensure_session(
             st.session_id,
@@ -1455,7 +1475,7 @@ class ShoppingPlannerAgent:
             language=pre_lang,
             raw_stt_text=req.raw_stt_text,
             audio_path=req.audio_path,
-            intent_action=pre_turn.action,
+            intent_action=pre_action,
             metadata={
                 "confirm_intent": req.confirm_intent,
                 "caller_phone": st.caller_phone,
@@ -1499,7 +1519,7 @@ class ShoppingPlannerAgent:
             channel=st.channel,
             language=resp.language,
             latency_ms=latency_ms,
-            intent_action=str(out_state.get("turn_action") or pre_turn.action),
+            intent_action=str(out_state.get("turn_action") or pre_action),
             model=resp.model,
             used_llm=resp.used_llm,
             cart_id=resp.basket.cart_id if resp.basket else None,

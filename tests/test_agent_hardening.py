@@ -522,3 +522,105 @@ def test_natural_add_and_not_want_remove_phrases(hardened_client: TestClient):
     # "I not want egss" must REMOVE eggs while keeping milk
     r3 = hardened_client.post("/agent/chat", json={"session_id": sid, "message": "I not want egss"})
     assert {ln["item_id"] for ln in r3.json()["basket"]["lines"]} == {"cf_milk_1"}
+
+
+def test_chacha_parsing_and_store_name_priority(hardened_client: TestClient, tmp_path: Path):
+    import asyncio
+    from agent.intent import apply_turn_to_specs
+
+    t1 = parse_user_turn("I want eggs", has_pending_basket=False, active_specs=[])
+    specs = apply_turn_to_specs([], t1)
+    t2 = parse_user_turn("and chacha", has_pending_basket=True, active_specs=specs)
+    assert t2.action == "cart_add"
+    assert [sp.base_product for sp in t2.items] == ["chacha"]
+    specs2 = apply_turn_to_specs(specs, t2)
+    assert [sp.base_product for sp in specs2] == ["eggs", "chacha"]
+
+    # Standalone compare_stores test: a cheaper Vodka whose description merely mentions
+    # "[Beverage > Alcohol > Vodka & Chacha]" must NOT beat a store with real Chacha in product name.
+    c = JsonDiskCache(tmp_path / "chacha_cache.json", default_ttl_sec=3600)
+    for v in (
+        VenueInfo(venue_id="v2", slug="2nabiji-tbilisi", name="2Nabiji", merchant_id="2nabiji_ge", delivery_fee_tetri=250),
+        VenueInfo(venue_id="vc", slug="carrefour-isani", name="Carrefour Isani", merchant_id="carrefour_ge", delivery_fee_tetri=299),
+    ):
+        c._data["venues"][v.slug] = v.model_dump()
+    vodka_decoy = ProductItem(
+        item_id="nb_vodka",
+        name=LocalizedText(en='Vodka "Urozhai" 40% 0.25 l', ka='არაყი "უროჟაი"'),
+        description=LocalizedText(en="Beverage > Alcohol > Vodka & Chacha", ka="არაყი და ჭაჭა"),
+        price_tetri=650,
+        price_gel=6.50,
+        venue_id="v2",
+        venue_slug="2nabiji-tbilisi",
+        venue_name="2Nabiji",
+        merchant_id="2nabiji_ge",
+        category="alcohol",
+        in_stock=True,
+    )
+    real_chacha = _make_item("cf_chacha", "KTW Chacha Classic 0.5L", "KTW ჭაჭა კლასიკი 0.5ლ", 24.99, category="alcohol")
+    c._data["items"][vodka_decoy.item_id] = vodka_decoy.model_dump()
+    c._data["items"][real_chacha.item_id] = real_chacha.model_dump()
+    c._save_sync()
+
+    from merchant.models import CompareStoresRequest
+
+    ucp = UCPService(WoltClient(c, translator=TranslatorService(tmp_path / "tr.json", online_enabled=False)), c)
+    cmp_res = asyncio.run(
+        ucp.compare_stores(
+            CompareStoresRequest(queries=["chacha"], merchants=["2nabiji_ge", "carrefour_ge"]),
+            force_offline=True,
+        )
+    )
+    assert cmp_res.recommended_merchant_id == "carrefour_ge"
+    assert cmp_res.stores[0].lines[0].item.item_id == "cf_chacha"
+
+
+def test_open_ended_unknown_routes_to_llm_when_key_configured(
+    hardened_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from types import SimpleNamespace
+
+    # First build a real basket on this session
+    sid = "sess_open_llm"
+    r1 = hardened_client.post("/agent/chat", json={"session_id": sid, "message": "milk"})
+    assert r1.json()["basket"] is not None
+
+    seen_messages: list[dict] = []
+
+    class _FakeCompletions:
+        async def create(self, **kwargs):
+            seen_messages.extend(kwargs["messages"])
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content="You currently have milk in your basket. I can help you look for other groceries too.",
+                            tool_calls=[],
+                        )
+                    )
+                ]
+            )
+
+    class _FakeClient:
+        def __init__(self):
+            self.chat = SimpleNamespace(completions=_FakeCompletions())
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(agent_main.planner, "api_key", "gsk_test_fake_key_for_unit")
+    monkeypatch.setattr(agent_main.planner, "use_llm", True)
+    monkeypatch.setattr(agent_main.planner, "_build_client", lambda: _FakeClient())
+
+    r2 = hardened_client.post("/agent/chat", json={"session_id": sid, "message": "do you have dragonfruit?"})
+    d2 = r2.json()
+    assert d2["used_llm"] is True
+    assert "dragonfruit" in str(seen_messages[-1]["content"]).lower()
+    assert "cf_milk_1" in str(seen_messages[-1]["content"])
+    # Existing basket must remain preserved when LLM gives an informational reply
+    assert d2["basket"] is not None
+    assert d2["basket"]["lines"][0]["item_id"] == "cf_milk_1"
+
