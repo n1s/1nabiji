@@ -145,28 +145,41 @@ function renderBasket(data) {
 
 /* --- send --------------------------------------------------------------- */
 
+let inFlight = false;
+
 async function send(text, confirmIntent = false) {
+  if (inFlight) return;
   const message = text || el("chatInput").value.trim();
   if (!message && !confirmIntent) return;
+  inFlight = true;
   if (!confirmIntent) {
     el("chatInput").value = "";
     bubble("user", message);
   }
   el("sendBtn").disabled = true;
+  el("confirmBtn").disabled = true;
+  el("cancelBtn").disabled = true;
   const thinking = bubble("agent thinking", t("ვფიქრობ…", "Thinking…"));
 
-  const res = await chat({
-    session_id: sessionId,
-    message: confirmIntent ? t("დიახ", "yes") : message,
-    language: "auto",
-    mandate_id: getMandateId() || null,
-    confirm_intent: confirmIntent,
-    checkout_mode: "recurring",
-  });
-  thinking.remove();
-  el("sendBtn").disabled = false;
+  let res;
+  try {
+    res = await chat({
+      session_id: sessionId,
+      message: confirmIntent ? t("დიახ", "yes") : message,
+      language: "auto",
+      mandate_id: getMandateId() || null,
+      confirm_intent: confirmIntent,
+      checkout_mode: "recurring",
+    });
+  } finally {
+    inFlight = false;
+    thinking.remove();
+    el("sendBtn").disabled = false;
+    el("cancelBtn").disabled = false;
+  }
 
   if (!res.ok || !res.data) {
+    if (lastTurn) el("confirmBtn").disabled = !lastTurn.awaiting_confirmation;
     bubble("agent error", t("ბოდიში, ვერ დავუკავშირდი. სცადეთ ხელახლა.",
                              "Sorry, I could not reach the service. Please try again."));
     return;

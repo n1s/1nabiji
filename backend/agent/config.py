@@ -6,7 +6,10 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 AGENT_DIR = Path(__file__).resolve().parent
-ROOT_DIR = AGENT_DIR.parent
+ROOT_DIR = next(
+    (p for p in AGENT_DIR.parents if (p / ".env").exists()),
+    AGENT_DIR.parents[1] if len(AGENT_DIR.parents) > 1 else AGENT_DIR.parent,
+)
 load_dotenv(ROOT_DIR / ".env", override=False)
 
 
