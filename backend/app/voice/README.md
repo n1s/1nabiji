@@ -77,10 +77,20 @@ so: that checkbox is an API-key *permission* (which source IPs may present the
 key). The `detected_unusual_activity` flag is a separate account-level abuse
 gate (VPN/datacenter IP, multiple accounts, etc.). Wrong knob.
 
-**The actual fix is one of:**
-1. Disable the VPN / use a residential-IP hotspot for demo calls, or
-2. Start a paid Starter plan ($5/mo, removes the flag), or
-3. Contact ElevenLabs support to clear the flag (they do this on request).
+**IP change tested 2026-12-05 (Geocell mobile, 91.151.136.251):** the flag
+*persisted*. It was IP-triggered originally but is now **account-sticky** —
+switching IPs no longer helps. Don't burn time on hotspots for TTS.
+(A real-time STT still stays exempt on the new IP; a new account would also
+work but violates the exact ToS clause that created the flag — don't.)
+
+**Upgrade verdict: [RESOLVED 2026-12-05]** — account upgraded to Starter:
+flag gone, TTS 200 (Georgian, `eleven_v4_turbo`, verified end-to-end through
+`eleven.py` + the samples in `samples/`). Remaining knob is only the
+**per-API-key credit quota** (dashboard → API keys → credit limit).
+
+**The actual fix was one of:**
+1. Start a paid Starter plan ($5/mo, removes the flag) — ✅ done
+2. Contact ElevenLabs support to clear the flag (they do this on request).
 
 **Protocol facts captured for voice.js (verified by live round-trip):**
 endpoint is `wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live`
@@ -101,3 +111,20 @@ endpoint is `wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_
 ## Not done here (by design)
 
 Real phone/SIP, server-side STT, ElevenAgents, wake word — see VOICE.md §7.
+
+## Test fixtures: `samples/`
+
+5 native-speaker Georgian voice recordings (`.ogg`, Telegram-style opus, 3–5 s),
+teammate-recorded with consent — canonical STT fixtures.
+
+Verified 2026-12-05 against the live API:
+
+| File | Transcript (batch scribe_v3 + realtime scribe_v3_live, identical) |
+|---|---|
+| `1.ogg` | „მე მინდა ვიყიდო ათი კვერცხი და პური." (kat, 0.955) |
+| `2.ogg` | „მე მინდა ვიყიდო პური." (kat, 0.916) |
+
+`3.ogg`–`5.ogg` untested yet. Full round-trip (STT → TTS via `eleven.py` →
+re-STT) matches verbatim. Known artifact: realtime *partials* drift to other
+scripts for ~1 s before enough Georgian context accumulates — UI must act only
+on `committed_transcript` (it does).
