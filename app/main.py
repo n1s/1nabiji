@@ -25,6 +25,7 @@ from guard import main as guard_main
 from merchant import main as merchant_main
 from merchant.config import settings as merchant_settings
 from payment import main as payment_main
+from solana_rail import router as solana_router
 
 # Re-import verification helpers after app routers
 from guard.merchant_client import MerchantVerificationClient
@@ -104,6 +105,22 @@ def create_monolith_app() -> FastAPI:
     monolith.include_router(agent_contract_router)
     monolith.include_router(voice_router)
     monolith.include_router(telegram_router)
+    monolith.include_router(solana_router.router)
+
+    # Wire Solana Devnet Rail 2 -> live NBG FX + Guard Audit Log + Emergency Freeze check
+    async def _nbg_fx_for_solana() -> dict[str, Any]:
+        q = await guard_main.firewall.fx.get_quote()
+        return q.model_dump()
+
+    solana_router.service.fx_provider = _nbg_fx_for_solana
+    solana_router.service.audit_hook = (
+        lambda actor, action, decision, details: guard_main.firewall.db.append_audit(
+            actor=actor, action=action, decision=decision, details=details
+        )
+    )
+    guard_main.firewall.solana_allowance_checker = (
+        lambda req_usdc: solana_router.service.delegate_view().check_allowance(req_usdc)
+    )
 
     # Wire internal zero-bypass ASGITransport bridges (Agent STILL never touches Payment)
     transport = httpx.ASGITransport(app=monolith)
@@ -135,6 +152,7 @@ def create_monolith_app() -> FastAPI:
                 "store",
                 "policy_guard",
                 "payment_flitt_tbc",
+                "solana_devnet_rail",
                 "agent_stage5_langgraph",
                 "voice_whisper_elevenlabs",
                 "telegram_biometry",
@@ -145,6 +163,7 @@ def create_monolith_app() -> FastAPI:
             "agent_profile": agent_main.planner.llm_profile,
             "guard_llm_configured": guard_main.firewall.llm.has_valid_key,
             "flitt_enabled": payment_main.service.tbc.flitt.is_configured,
+            "solana_mode": solana_router.service.mode,
             "audit_chain": guard_main.firewall.db.verify_audit_chain(),
         }
 

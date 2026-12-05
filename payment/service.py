@@ -22,6 +22,7 @@ from payment.models import (
 )
 from payment.storage import PaymentDatabase
 from payment.tbc_client import TBCSandboxClient
+from solana_rail.delegate_view import PaymentDelegateView
 
 
 def _now_utc() -> datetime:
@@ -29,12 +30,12 @@ def _now_utc() -> datetime:
 
 
 class PaymentService:
-    """Stage 4: TBC Sandbox Payment Service (Rail 1 — GEL).
+    """Stage 4 + Stage 9: Payment Service (TBC/Flitt GEL + Solana Delegate View).
 
     Hard security & reliability invariants:
     - Rejects ANY payment or refund without a valid, unconsumed Ed25519 token signed by Guard.
     - Enforces `idempotency_key` deduplication (never double-charges on retries).
-    - Supports `recId` recurring payments, bank rejection recovery, and async webhook + polling.
+    - Holds ONLY `PaymentDelegateView` (`payment_delegate` keypair); NEVER holds `child_owner` private key.
     """
 
     def __init__(
@@ -43,10 +44,12 @@ class PaymentService:
         db: PaymentDatabase | None = None,
         tbc: TBCSandboxClient | None = None,
         clients: GuardAndMerchantClient | None = None,
+        solana_delegate: PaymentDelegateView | None = None,
     ) -> None:
         self.db = db or PaymentDatabase(settings.db_path, settings.default_rec_id)
         self.tbc = tbc or TBCSandboxClient()
         self.clients = clients or GuardAndMerchantClient()
+        self.solana_delegate = solana_delegate or PaymentDelegateView()
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     def _row_to_pay_response(self, row: dict[str, Any], *, replayed: bool = False) -> PayResponse:

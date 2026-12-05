@@ -69,11 +69,13 @@ class GuardFirewall:
         llm: GuardLLMInspector | None = None,
         merchant: MerchantVerificationClient | None = None,
         keys_dir: Path | None = None,
+        solana_allowance_checker: Any | None = None,
     ) -> None:
         self.db = db or GuardDatabase(settings.db_path)
         self.fx = fx or NBGFeedService(self.db)
         self.llm = llm or GuardLLMInspector()
         self.merchant = merchant or MerchantVerificationClient()
+        self.solana_allowance_checker = solana_allowance_checker
 
         kdir = keys_dir or settings.keys_dir
         self.principal_priv, self.principal_pub = load_or_create_ed25519_keypair(
@@ -393,6 +395,22 @@ class GuardFirewall:
             blocked_rules.append(
                 f"guard_llm_security_block:{','.join(llm_verdict.attack_types or ['suspicious'])}"
             )
+
+        # Rule 9b: Solana SPL Delegate allowance & Emergency Freeze check (when rail is solana_x402_escrow)
+        if (
+            mandate.payment_rail == "solana_x402_escrow"
+            and self.solana_allowance_checker is not None
+            and fx_quote is not None
+        ):
+            required_usdc = round(canonical_total_gel / max(fx_quote.gel_per_usd, 0.01), 4)
+            sol_res = await self.solana_allowance_checker(required_usdc)
+            if not sol_res.get("allowed", False):
+                if sol_res.get("frozen"):
+                    blocked_rules.append("solana_emergency_freeze_revoked")
+                else:
+                    blocked_rules.append(
+                        f"solana_delegate_allowance_insufficient:{sol_res.get('reason', 'blocked')}"
+                    )
 
         # Decision: BLOCKED if any hard or security rule triggered
         if blocked_rules:

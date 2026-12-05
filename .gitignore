@@ -48,6 +48,8 @@ guard/audit_guard.db*
 guard/keys/
 payment/payment_tbc.db*
 merchant/static/thumbs/
+solana_rail/keys*/
+solana_rail/state.json
 
 # Media / IDE
 media/

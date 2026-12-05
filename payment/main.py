@@ -63,6 +63,7 @@ async def health() -> dict[str, Any]:
             "base_url": settings.flitt_base_url,
             "merchant_id": settings.flitt_merchant_id,
         },
+        "solana_delegate": service.solana_delegate.key_isolation_info(),
         "recurring_cards_count": len(service.db.list_cards()),
     }
 

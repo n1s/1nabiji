@@ -154,7 +154,16 @@
       <div style="flex:1;"><label>Auto-Approve Limit (GEL)</label><input id="autoLimit" type="number" value="40" /></div>
       <div style="flex:1;"><label>Refund Cap (GEL)</label><input id="refundLimit" type="number" value="25" /></div>
     </div>
-    <div><label>Allowed Delivery Address</label><input id="address" value="Tbilisi, Rustaveli Ave 12" /></div>
+    <div class="row">
+      <div style="flex:1;">
+        <label>Payment Rail</label>
+        <select id="paymentRail">
+          <option value="solana_x402_escrow">Solana Devnet USDC (x402 + SPL Delegate)</option>
+          <option value="tbc_sandbox_gel">TBC / Flitt GEL Sandbox</option>
+        </select>
+      </div>
+      <div style="flex:1.4;"><label>Allowed Delivery Address</label><input id="address" value="Tbilisi, Rustaveli Ave 12" /></div>
+    </div>
     <div class="row">
       <button class="green" onclick="createMandate(60, 40)">Create ZariCart Mandate (40/60 GEL)</button>
       <button class="ghost" onclick="createMandate(50, 50)">1nabiji Preset (50 GEL)</button>
@@ -163,7 +172,36 @@
   </div>
 
   <div class="card">
-    <h2>2. Pending Family HITL Approvals (&gt; Auto-Limit)</h2>
+    <div class="row" style="justify-content:space-between;">
+      <h2>2. Solana Wallet (Daughter US USDC → Parent GEL)</h2>
+      <span id="solFreezeBadge" class="badge warn">Checking...</span>
+    </div>
+    <div class="row" style="background:#0c1224;border:1px solid var(--border);border-radius:10px;padding:12px;justify-content:space-between;">
+      <div>
+        <div class="sub">Daughter Wallet Balance</div>
+        <div style="font-size:20px;font-weight:700;"><span id="solUsdcBal">0.00</span> USDC <span class="sub">≈ <b id="solGelBal" style="color:#86efac;">0.00 GEL</b></span></div>
+        <div class="sub" id="solFxLine">NBG FX: — • SOL gas: —</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="sub">SPL Delegate Allowance</div>
+        <div style="font-size:18px;font-weight:700;color:var(--accent);"><span id="solAllowUsdc">0.00</span> USDC</div>
+        <div class="sub" id="solKeyIso">Owner key isolated: checking...</div>
+      </div>
+    </div>
+    <div class="row">
+      <button class="ghost" onclick="solBootstrap()">💵 Replenish 50 USDC (Devnet)</button>
+      <div style="display:flex;gap:6px;align-items:center;flex:1;min-width:210px;">
+        <input id="solApproveAmt" type="number" step="1" min="1" value="15" style="width:90px;" />
+        <button class="green" onclick="solApprove()">✍️ Sign SPL Approve</button>
+      </div>
+      <button class="red" onclick="solRevoke()">🛑 Emergency Freeze (SPL Revoke)</button>
+    </div>
+    <div id="solLinks" class="sub">Explorer links will appear after on-chain action.</div>
+    <pre id="solOut">{}</pre>
+  </div>
+
+  <div class="card">
+    <h2>3. Pending Family HITL Approvals (&gt; Auto-Limit)</h2>
     <div class="row">
       <label style="display:flex;align-items:center;gap:8px;margin:0;color:var(--text);">
         <input id="bioCheck" type="checkbox" style="width:auto;" checked />
@@ -176,7 +214,7 @@
   </div>
 
   <div class="card full">
-    <h2>3. Immutable Append-Only Audit Log &amp; Payment History</h2>
+    <h2>4. Immutable Append-Only Audit Log &amp; Payment History</h2>
     <div class="row">
       <div style="flex:1;">
         <div class="sub" style="margin-bottom:4px;">Guard SHA-256 Hash-Chain Audit Log</div>
@@ -200,6 +238,7 @@ async function createMandate(daily, autoLim) {
     body: JSON.stringify({
       principal: document.getElementById("principal").value.trim(),
       beneficiary: document.getElementById("beneficiary").value.trim(),
+      payment_rail: document.getElementById("paymentRail").value,
       daily_limit_gel: daily,
       per_order_auto_limit_gel: autoLim,
       auto_refund_limit_gel: parseFloat(document.getElementById("refundLimit").value || "25"),
@@ -210,6 +249,39 @@ async function createMandate(daily, autoLim) {
   const d = await r.json();
   if (d.mandate_id) localStorage.setItem("zaricart_mandate_id", d.mandate_id);
   document.getElementById("mandateOut").textContent = JSON.stringify(d, null, 2);
+}
+
+async function solBootstrap() {
+  document.getElementById("solOut").textContent = "Bootstrapping / minting 50 Devnet USDC...";
+  const r = await fetch("/solana/devnet/bootstrap", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({amount_usdc: 50}),
+  });
+  const d = await r.json();
+  document.getElementById("solOut").textContent = JSON.stringify(d, null, 2);
+  refreshAll();
+}
+
+async function solApprove() {
+  const amt = parseFloat(document.getElementById("solApproveAmt").value || "15");
+  document.getElementById("solOut").textContent = `Signing SPL Token Approve (${amt} USDC)...`;
+  const r = await fetch("/solana/wallet/approve", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({amount_usdc: amt}),
+  });
+  const d = await r.json();
+  document.getElementById("solOut").textContent = JSON.stringify(d, null, 2);
+  refreshAll();
+}
+
+async function solRevoke() {
+  document.getElementById("solOut").textContent = "Executing Emergency Freeze (SPL Token Revoke)...";
+  const r = await fetch("/solana/wallet/revoke", {method: "POST"});
+  const d = await r.json();
+  document.getElementById("solOut").textContent = JSON.stringify(d, null, 2);
+  refreshAll();
 }
 
 async function decideHitl(hitlId, approve) {
@@ -230,6 +302,32 @@ async function decideHitl(hitlId, approve) {
 }
 
 async function refreshAll() {
+  try {
+    const sr = await fetch("/solana/wallet/status");
+    const sd = await sr.json();
+    document.getElementById("solUsdcBal").textContent = Number(sd.usdc_balance || 0).toFixed(2);
+    document.getElementById("solGelBal").textContent = `${Number(sd.gel_equivalent || 0).toFixed(2)} GEL`;
+    const fx = sd.fx_quote || {};
+    document.getElementById("solFxLine").textContent =
+      `NBG FX: 1 USD = ${fx.gel_per_usd || '?'} GEL (${fx.source || ''}) • SOL gas: ${Number(sd.sol_balance || 0).toFixed(4)} SOL`;
+    document.getElementById("solAllowUsdc").textContent = Number(sd.delegated_allowance_usdc || 0).toFixed(2);
+    document.getElementById("solKeyIso").textContent =
+      `Owner key in Payment: ${sd.payment_has_owner_private_key ? 'EXPOSED' : 'ISOLATED ✅'} (${sd.mode})`;
+    const fb = document.getElementById("solFreezeBadge");
+    if (sd.delegate_active) {
+      fb.textContent = `DELEGATE ACTIVE (${Number(sd.delegated_allowance_usdc).toFixed(2)} USDC)`;
+      fb.className = "badge ok";
+    } else {
+      fb.textContent = "FROZEN ❄️ (REVOKED / 0 USDC)";
+      fb.className = "badge err";
+    }
+    const links = [];
+    if (sd.owner_explorer_url) links.push(`<a href="${sd.owner_explorer_url}" target="_blank" style="color:var(--accent);">Owner Wallet ↗</a>`);
+    if (sd.ata_explorer_url) links.push(`<a href="${sd.ata_explorer_url}" target="_blank" style="color:var(--accent);">USDC ATA ↗</a>`);
+    if (sd.last_explorer_url) links.push(`<a href="${sd.last_explorer_url}" target="_blank" style="color:#86efac;">Last Devnet TX ↗</a>`);
+    document.getElementById("solLinks").innerHTML = links.length ? links.join(" • ") : "Local mode — click Replenish / Approve to generate Devnet TX.";
+  } catch (e) {}
+
   try {
     const hr = await fetch("/guard/hitl?limit=25");
     const hd = await hr.json();
