@@ -1,0 +1,141 @@
+# ---------------------------------------------------------------------------
+# Secrets & local configuration
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.env
+secrets/
+.secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+!package-lock.json
+credentials*.json
+service-account*.json
+!.agents/hooks.json
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.venv/
+venv/
+ENV/
+env/
+.python-version
+
+# Testing / coverage
+.pytest_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.hypothesis/
+
+# Linting / type-checking caches
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
+.pyre/
+.pytype/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# ---------------------------------------------------------------------------
+# Node (for the minimal /ui pages, if any tooling appears)
+# ---------------------------------------------------------------------------
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.npm/
+.yarn/
+.yarnrc.yml
+coverage/
+.next/
+out/
+.turbo/
+.parcel-cache/
+.vite/
+
+# ---------------------------------------------------------------------------
+# Data & runtime artifacts
+# ---------------------------------------------------------------------------
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+data/
+tmp/
+*.log
+logs/
+!docs/**/*.log
+*.pid
+*.seed
+*.bak
+*.orig
+*.rej
+
+# Scraped catalog dumps: keep the seeded snapshot, drop large/raw exports
+data/raw/
+data/scraped/
+*.csv.gz
+*.jsonl.gz
+
+# Media uploads / generated audio
+media/
+uploads/
+*.wav
+*.mp3
+*.ogg
+*.webm
+
+# ---------------------------------------------------------------------------
+# OS / editor cruft
+# ---------------------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*.sublime-workspace
+.idea/
+.vscode/
+!.vscode/extensions.json
+*.iml

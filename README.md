@@ -172,16 +172,18 @@ python -m app.store.seed      # load scraped catalog
 uvicorn app.main:app --reload
 ```
 
-Environment variables (`TODO` confirm names):
+Environment variables are documented in [`.env.example`](.env.example); copy it to `.env` and fill in the blanks:
 
 ```
+DATABASE_URL=sqlite:///./1nabiji.db
 LLM_API_KEY=
+PAYMENT_PROVIDER=mock            # mock | tbc | flitt
 PAYMENT_SANDBOX_KEY=
 MANDATE_SIGNING_SECRET=
 ELEVENLABS_API_KEY=
 ```
 
-Only sandbox credentials are used. Never commit keys.
+Only sandbox credentials are used. `.env` is git-ignored — never commit keys.
 
 ## 12. Trade-offs and limitations
 
