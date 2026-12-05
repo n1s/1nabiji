@@ -10,7 +10,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.contracts.schemas import (
+from app_contracts.schemas import (
     ApprovalRequest,
     ApprovalResult,
     AuditEntry,
@@ -166,7 +166,7 @@ class PolicyOrchestrator:
         }
 
     async def evaluate_intent(self, intent: PaymentIntent) -> Decision:
-        """PRD §4 / `app.contracts.schemas` contract wrapper around `evaluate_and_execute`."""
+        """PRD §4 / `app_contracts.schemas` contract wrapper around `evaluate_and_execute`."""
         res = await self.evaluate_and_execute(
             PolicyEvaluateRequest(
                 mandate_id=intent.mandate_id,

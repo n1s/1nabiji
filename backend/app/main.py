@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import logging
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,10 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 
-UI_DIR = Path(__file__).resolve().parent / "ui"
+# Client assets live outside the backend package (repo split: client/).
+# `CLIENT_UI_DIR` keeps the boundary explicit; override for deployments that
+# serve a built bundle from a CDN or a mounted volume.
+UI_DIR = Path(os.getenv("CLIENT_UI_DIR", "") or Path(__file__).resolve().parents[2] / "client" / "ui")
 CHAT_HTML = UI_DIR / "chat.html"
 APPROVE_HTML = UI_DIR / "approve.html"
 

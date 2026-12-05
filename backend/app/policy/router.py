@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query
 
-from app.contracts.schemas import (
+from app_contracts.schemas import (
     ApprovalRequest,
     ApprovalResult,
     AuditEntry,

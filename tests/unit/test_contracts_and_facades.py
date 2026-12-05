@@ -20,7 +20,7 @@ from agent.quarantine import QuarantineExtractor
 from agent.vision import VisionDefectInspector
 from app import main as app_main
 from app.channels.telegram.bot import verify_telegram_init_data
-from app.contracts.schemas import DecisionStatus, OrderStatus
+from app_contracts.schemas import DecisionStatus, OrderStatus
 from guard import main as guard_main
 from guard.audit_log import GuardDatabase
 from guard.firewall import GuardFirewall

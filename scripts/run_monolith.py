@@ -7,8 +7,10 @@ from pathlib import Path
 import uvicorn
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+# Repo split: `backend/` holds services + facades, `contracts/` the shared models.
+for _p in (ROOT_DIR / "backend", ROOT_DIR / "contracts", ROOT_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 
 def main() -> None:

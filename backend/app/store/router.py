@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.contracts.schemas import Cart, CartItem, Order, Product, SearchRequest
+from app_contracts.schemas import Cart, CartItem, Order, Product, SearchRequest
 from app.store.adapter import store_adapter
 
 router = APIRouter(prefix="/api/store", tags=["store-contract"])

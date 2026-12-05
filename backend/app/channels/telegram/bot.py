@@ -19,7 +19,12 @@ ROOT_DIR = Path(__file__).resolve().parents[3]
 load_dotenv(ROOT_DIR / ".env", override=False)
 
 CHANNEL_DIR = Path(__file__).resolve().parent
-STATIC_INDEX = CHANNEL_DIR / "static" / "index.html"
+# Mini App HTML lives in the client tree (repo split: client/mini-apps/telegram).
+# Falls back to a local copy if the client bundle is not mounted.
+STATIC_INDEX = Path(
+    os.getenv("CLIENT_MINIAPP_DIR", "")
+    or Path(__file__).resolve().parents[4] / "client" / "mini-apps" / "telegram"
+) / "index.html"
 TUNNEL_URL_PATTERN = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 
 logger = logging.getLogger("zaricart.telegram")

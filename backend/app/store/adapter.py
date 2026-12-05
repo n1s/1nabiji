@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from app.contracts.schemas import (
+from app_contracts.schemas import (
     Cart,
     CartItem,
     Order,
@@ -50,7 +50,7 @@ def _map_order_status(raw_status: str) -> OrderStatus:
 
 
 class StoreContractAdapter:
-    """Adapter bridging `merchant` (Wolt + 2Nabiji + UCP) to `app.contracts.schemas`."""
+    """Adapter bridging `merchant` (Wolt + 2Nabiji + UCP) to `app_contracts.schemas`."""
 
     @property
     def wolt(self):

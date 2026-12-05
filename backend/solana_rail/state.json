@@ -1,0 +1,8 @@
+{
+  "child_owner_pubkey": "EKKJJAQLRbUQfeAmR2BFPC8cH8oWb4RN1xk6z51HrMun",
+  "payment_delegate_pubkey": "DSnGMuBScGdgWVPLct7nChA2bnkrPEvJfuPiNkha2yJd",
+  "history": [],
+  "sim_usdc_balance": 0.0,
+  "sim_delegated_allowance_usdc": 0.0,
+  "sim_delegate_active": false
+}
