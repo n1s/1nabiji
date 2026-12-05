@@ -3,24 +3,28 @@
 Three worktrees exist on this machine. This file says who owns what, so agents
 don't collide.
 
-| Worktree | Branch | Base | Owns | Status |
-|---|---|---|---|---|
-| `~/git/1nabiji` | `master` | — | frozen scaffold | do not commit here |
-| `~/git/1nabiji-dev` | `telegram-shopping` | `origin/dev` | **integration point**: voice providers, telegram shopping channel | active |
-| `~/git/1nabiji-telegram` | `telegram` | `master` | original telegram channel (pre-dev) | superseded, keep for reference |
-| `~/git/1nabiji-voice` | `voice` | `master` | original voice layer (pre-dev) | superseded, keep for reference |
+| Worktree | Branch | Role |
+|---|---|---|
+| `~/git/1nabiji` | `master` | **release + deploy branch.** `scripts/deploy.sh` ships `origin/master`. |
+| `~/git/1nabiji-dev` | `dev` | **frozen** — identical to `master`, no new commits. Kept as an integration point for collaborators who already push here. |
+| `~/git/1nabiji-telegram` | `telegram` | superseded, reference only |
+| `~/git/1nabiji-voice` | `voice` | superseded, reference only |
 
 ## The rule
 
-**`origin/dev` is the product. Everything reconciles onto it.** `master` is a
-stale scaffold and must not receive feature work.
+**`origin/master` is the product and the deploy branch.** Feature work lands on
+short-lived branches and merges into `master`.
 
-New work: branch from `origin/dev`, in its own worktree, owning a disjoint path
-set.
+`dev` is **frozen**: it points at the same commit as `master` and must not
+receive new commits. It exists only so collaborators who already push to `dev`
+are not broken — a push there should be treated as "rebase onto master" instead.
+
+New work: branch from `origin/master`, in its own worktree, owning a disjoint
+path set.
 
 ```bash
 git -C ~/git/1nabiji fetch origin
-git -C ~/git/1nabiji worktree add ../1nabiji-<topic> -b <topic> origin/dev
+git -C ~/git/1nabiji worktree add ../1nabiji-<topic> -b <topic> origin/master
 cp ~/git/1nabiji-dev/.env ../1nabiji-<topic>/.env      # .env never travels
 cd ../1nabiji-<topic> && uv sync
 ```
@@ -29,10 +33,10 @@ cd ../1nabiji-<topic> && uv sync
 
 | Path | Owner branch | Do not touch from |
 |---|---|---|
-| `app/voice/**` | `telegram-shopping` (providers.py) | voice branch is superseded |
-| `app/channels/telegram/bot.py`, `router.py`, `__main__.py`, `static/` | `telegram-shopping` (dev's biometry) | — |
-| `app/channels/telegram/{bridge,handlers,fsm,settings}.py` | `telegram-shopping` (shopping channel) | — |
-| `merchant/`, `guard/`, `payment/`, `agent/`, `solana_rail/` | `origin/dev` upstream | feature branches read-only |
+| `app/voice/**` | `master` (providers.py) | voice branch is superseded |
+| `app/channels/telegram/bot.py`, `router.py`, `__main__.py`, `static/` | `master` (upstream biometry) | — |
+| `app/channels/telegram/{bridge,handlers,fsm,settings}.py` | `master` (shopping channel) | — |
+| `backend/{guard,merchant,payment,agent,solana_rail}/` | upstream (`origin/master`) | feature branches read-only |
 | `app/main.py` | integration branch only | — |
 
 If two branches must touch one file, the second one rebases on the first after
@@ -64,8 +68,8 @@ never by merging the branches:
 ## Before merging to `dev`
 
 ```bash
-cd ~/git/1nabiji-dev && uv run pytest tests merchant/tests guard/tests payment/tests -q
-git fetch origin && git rebase origin/dev      # keep the branch linear
+cd ~/git/1nabiji-dev && uv run pytest tests backend/guard/tests backend/merchant/tests backend/payment/tests -q
+git fetch origin && git rebase origin/master   # keep the branch linear
 ```
 
 ## Deployment hazard: stale pre-split copies
