@@ -5,6 +5,15 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
+
+_MAIN_HERE = Path(__file__).resolve()
+_PROJECT_ROOT = next(
+    (p for p in _MAIN_HERE.parents if (p / ".env").exists()),
+    _MAIN_HERE.parents[3] if len(_MAIN_HERE.parents) > 3 else _MAIN_HERE.parents[-1],
+)
+load_dotenv(_PROJECT_ROOT / ".env", override=False)
+
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request

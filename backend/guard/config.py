@@ -6,7 +6,10 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 GUARD_DIR = Path(__file__).resolve().parent
-ROOT_DIR = GUARD_DIR.parent
+ROOT_DIR = next(
+    (p for p in GUARD_DIR.parents if (p / ".env").exists()),
+    GUARD_DIR.parents[1] if len(GUARD_DIR.parents) > 1 else GUARD_DIR.parent,
+)
 load_dotenv(ROOT_DIR / ".env", override=False)
 
 _api_key = os.getenv("OPENAI_API_KEY", "").strip()

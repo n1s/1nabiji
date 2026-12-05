@@ -6,9 +6,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT_DIR / ".env")
 BASE_DIR = Path(__file__).resolve().parent
+ROOT_DIR = next(
+    (p for p in BASE_DIR.parents if (p / ".env").exists()),
+    BASE_DIR.parents[1] if len(BASE_DIR.parents) > 1 else BASE_DIR.parent,
+)
+load_dotenv(ROOT_DIR / ".env", override=False)
 
 
 CAIP2_SOLANA_DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
