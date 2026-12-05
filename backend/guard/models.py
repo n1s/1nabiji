@@ -169,6 +169,10 @@ class HITLDecisionRequest(BaseModel):
     approve: bool
     decided_by: str = "child_abroad_nika"
     note: str = ""
+    # Set only when a verified biometric assertion was checked server-side
+    # (Telegram BiometricManager via verify_telegram_init_data). Guard refuses
+    # to approve above the auto-limit without it.
+    biometric_verified: bool = False
 
 
 class VerifyPaymentTokenRequest(BaseModel):

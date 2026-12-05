@@ -429,10 +429,38 @@ def test_hitl_over_40_gel_and_daily_limits(env):
     hitl_id = r_hitl["hitl_request_id"]
     assert hitl_id
 
-    # Family principal approves HITL
-    r_app = env.guard_client.post(
+    # Above the auto-limit, a plain approve must be refused (biometric gate).
+    # The refusal is terminal for that HITL request (status BLOCKED_BIOMETRIC),
+    # so the family must raise a new one after confirming with biometrics.
+    r_no_bio = env.guard_client.post(
         f"/guard/hitl/{hitl_id}/decide",
         json={"approve": True, "decided_by": "child_abroad_nika", "note": "Approved meat"},
+    ).json()
+    assert r_no_bio["decision"] == "BLOCKED"
+    assert "biometric_required" in r_no_bio["blocked_rules"]
+    assert r_no_bio["payment_token"] is None
+
+    # Re-request the same purchase; this time approve with a verified assertion.
+    r_hitl2 = env.guard_client.post(
+        "/guard/authorize/payment",
+        json={
+            "mandate_id": mandate["mandate_id"],
+            "cart_id": cart_big["cart_id"],
+            "cart_hash": cart_big["cart_hash"],
+            "voice_intent": voice_big,
+        },
+    ).json()
+    assert r_hitl2["decision"] == "HITL_REQUIRED"
+    hitl_id2 = r_hitl2["hitl_request_id"]
+
+    r_app = env.guard_client.post(
+        f"/guard/hitl/{hitl_id2}/decide",
+        json={
+            "approve": True,
+            "decided_by": "child_abroad_nika",
+            "note": "Approved meat (fingerprint)",
+            "biometric_verified": True,
+        },
     ).json()
     assert r_app["decision"] == "APPROVED"
     assert r_app["payment_token"] is not None

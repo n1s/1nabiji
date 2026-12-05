@@ -215,6 +215,8 @@ class PolicyOrchestrator:
                     "approve": req.approve,
                     "decided_by": req.decided_by,
                     "note": note,
+                    # Guard refuses above-auto-limit approvals without this.
+                    "biometric_verified": req.biometric_verified,
                 },
             )
             if g_resp.status_code == 404:

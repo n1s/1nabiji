@@ -572,6 +572,40 @@ class GuardFirewall:
                 audit_hash=aud["entry_hash"],
             )
 
+        # --- Biometric gate (security boundary, not a UI concern) -----------
+        # Anything above the mandate's auto-approve limit must carry a
+        # server-verified biometric assertion. Without this check the HITL
+        # endpoint could be approved by any caller holding the URL, which would
+        # make the whole "fingerprint for big purchases" story decorative.
+        if canonical_total_gel > mandate.per_order_auto_limit_gel and not req.biometric_verified:
+            self.db.update_hitl_decision(
+                hitl_id, "BLOCKED_BIOMETRIC", req.decided_by, "Biometric required", None
+            )
+            aud = self.db.append_audit(
+                actor=req.decided_by,
+                action="hitl_decision",
+                decision="BLOCKED",
+                details={
+                    "hitl_id": hitl_id,
+                    "reason": "biometric_required_above_auto_limit",
+                    "canonical_total_gel": canonical_total_gel,
+                    "auto_limit_gel": mandate.per_order_auto_limit_gel,
+                },
+            )
+            return PaymentAuthorizeResponse(
+                decision="BLOCKED",
+                reason=(
+                    f"Biometric confirmation required for orders above "
+                    f"{mandate.per_order_auto_limit_gel:.2f} GEL"
+                ),
+                blocked_rules=["biometric_required"],
+                llm_verdict=llm_verdict,
+                fx_quote=fx_quote,
+                canonical_total_gel=canonical_total_gel,
+                hitl_request_id=hitl_id,
+                audit_hash=aud["entry_hash"],
+            )
+
         orders_before, spent_before = self.db.get_daily_usage(mandate.mandate_id)
         if orders_before >= mandate.max_orders_per_day or round(
             spent_before + canonical_total_gel, 2

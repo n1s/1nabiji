@@ -166,17 +166,17 @@ async def handle_biometric_verify(
     if bot and user_id:
         if payload.verified:
             extra = (
-                f"\nЗаказ <code>{payload.hitlId}</code>: {policy_decision} ({payment_status or 'ok'})"
+                f"\nOrder <code>{payload.hitlId}</code>: {policy_decision} ({payment_status or 'ok'})"
                 if payload.hitlId
                 else ""
             )
             text = (
-                "✅ <b>ПОДТВЕРЖДЁН</b>\n"
-                f"Биометрия успешно подтверждена ({payload.biometricType}).{extra}"
+                "✅ <b>CONFIRMED</b>\n"
+                f"Biometrics verified ({payload.biometricType}).{extra}"
             )
         else:
-            reason = payload.detail or "Биометрическая проверка не пройдена."
-            text = f"❌ <b>НЕ ПОДТВЕРЖДЁН</b>\n{reason}"
+            reason = payload.detail or "The biometric check did not pass."
+            text = f"❌ <b>NOT CONFIRMED</b>\n{reason}"
         try:
             await bot.send_message(chat_id=user_id, text=text)
         except Exception as exc:
@@ -202,10 +202,10 @@ async def notify_hitl_pending(hitl_id: str, total_gel: float, reason: str) -> No
 
     webapp_url = get_webapp_url()
     text = (
-        f"🟡 <b>1nabiji — Требуется подтверждение семьи</b>\n"
-        f"Запрос: <code>{hitl_id}</code>\n"
-        f"Сумма: <b>{total_gel:.2f} ₾</b>\n"
-        f"Причина: {reason}"
+        f"🟡 <b>1nabiji — Family approval needed</b>\n"
+        f"Request: <code>{hitl_id}</code>\n"
+        f"Amount: <b>{total_gel:.2f} GEL</b>\n"
+        f"Reason: {reason}"
     )
     reply_markup = None
     if webapp_url.startswith("https://"):
@@ -217,7 +217,7 @@ async def notify_hitl_pending(hitl_id: str, total_gel: float, reason: str) -> No
             inline_keyboard=[
                 [
                     InlineKeyboardButton(
-                        text=f"👆 Одобрить биометрией ({total_gel:.2f} ₾)",
+                        text=f"👆 Approve with biometrics ({total_gel:.2f} GEL)",
                         web_app=WebAppInfo(url=deep_url),
                     )
                 ]

@@ -100,19 +100,21 @@ async def main() -> None:
                 inline_keyboard=[
                     [
                         InlineKeyboardButton(
-                            text="👆 Подтвердить биометрию",
+                            text="👆 Confirm with biometrics",
                             web_app=WebAppInfo(url=url),
                         )
                     ]
                 ]
             )
             await message.answer(
-                "Нажмите кнопку ниже, чтобы подтвердить биометрию по отпечатку пальца.",
+                "<b>1nabiji</b> — family approval\n\n"
+                "Tap the button below to confirm with your fingerprint or face ID.\n"
+                "This is used to approve orders above the automatic limit.",
                 reply_markup=kb,
             )
         else:
             await message.answer(
-                "⏳ Публичный HTTPS-туннель ещё запускается, попробуйте /start через пару секунд."
+                "⏳ The public HTTPS URL is still starting up. Try /start again in a few seconds."
             )
 
     dp.include_router(r)
@@ -128,7 +130,7 @@ async def main() -> None:
             try:
                 await bot.set_chat_menu_button(
                     menu_button=MenuButtonWebApp(
-                        text="Биометрия", web_app=WebAppInfo(url=url)
+                        text="Approvals", web_app=WebAppInfo(url=url)
                     )
                 )
             except Exception as exc:

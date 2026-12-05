@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>1nabiji — Биометрическое подтверждение</title>
+  <title>1nabiji — Biometric confirmation</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
@@ -91,15 +91,15 @@
       </svg>
     </div>
 
-    <div id="statusBadge" class="status-badge">ОЖИДАНИЕ</div>
+    <div id="statusBadge" class="status-badge">READY</div>
     <div id="orderPill" class="order-pill"></div>
-    <h1 id="titleText">Проверка отпечатка пальца</h1>
+    <h1 id="titleText">Biometric check</h1>
     <p id="subtitleText" class="subtitle">
-      Нажмите кнопку ниже и приложите палец для подтверждения.
+      Tap the button below and use your fingerprint or face ID to confirm.
     </p>
 
-    <button id="verifyBtn" class="btn">Подтвердить по пальцу</button>
-    <button id="settingsBtn" class="btn btn-secondary hidden">Открыть настройки биометрии</button>
+    <button id="verifyBtn" class="btn">Confirm with biometrics</button>
+    <button id="settingsBtn" class="btn btn-secondary hidden">Open biometric settings</button>
     <div id="metaInfo" class="meta"></div>
   </main>
 
@@ -121,10 +121,10 @@
     if (hitlId) {
       orderPill.style.display = "block";
       orderPill.textContent = amountGel
-        ? `Запрос #${hitlId} • Сумма: ${amountGel} ₾`
-        : `Запрос #${hitlId}`;
-      titleText.textContent = "Подтвердите покупку";
-      subtitleText.textContent = "Приложите палец, чтобы одобрить семейный заказ сверх авто-лимита.";
+        ? `Request #${hitlId} • Amount: ${amountGel} ₾`
+        : `Request #${hitlId}`;
+      titleText.textContent = "Confirm purchase";
+      subtitleText.textContent = "Use your fingerprint or face ID to approve a family order above the automatic limit.";
     }
 
     let bm = null;
@@ -170,7 +170,7 @@
         });
         const data = await resp.json();
         if (data && data.payment_status) {
-          metaInfo.textContent = `HITL: ${data.policy_decision} • Оплата: ${data.payment_status}`;
+          metaInfo.textContent = `HITL: ${data.policy_decision} • Payment: ${data.payment_status}`;
         }
       } catch (e) {}
     }
@@ -178,22 +178,22 @@
     function finishResult(verified, detail) {
       isBusy = false;
       verifyBtn.disabled = false;
-      verifyBtn.textContent = "Проверить ещё раз";
+      verifyBtn.textContent = "Check again";
 
       if (verified) {
         setVisualState(
           "confirmed",
-          "ПОДТВЕРЖДЁН",
-          hitlId ? "Заказ одобрен!" : "Биометрия подтверждена",
-          detail || "Личность успешно подтверждена по отпечатку пальца."
+          "CONFIRMED",
+          hitlId ? "Order approved!" : "Biometrics confirmed",
+          detail || "Your identity was confirmed with biometrics."
         );
         if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("success");
       } else {
         setVisualState(
           "denied",
-          "НЕ ПОДТВЕРЖДЁН",
-          "Подтверждение не пройдено",
-          detail || "Проверка отпечатка отменена или не выполнена."
+          "NOT CONFIRMED",
+          "Confirmation failed",
+          detail || "The biometric check was cancelled or did not complete."
         );
         if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("error");
       }
@@ -205,47 +205,47 @@
       settingsBtn.classList.add("hidden");
 
       if (!tg || !tg.initData) {
-        finishResult(false, "Откройте это приложение внутри Telegram на смартфоне.");
+        finishResult(false, "Open this app inside Telegram on your phone.");
         return;
       }
 
       bm = tg.BiometricManager;
       if (!bm) {
-        finishResult(false, "Ваша версия Telegram не поддерживает BiometricManager (нужна 7.2+).");
+        finishResult(false, "Your Telegram version does not support BiometricManager (7.2+ required).");
         return;
       }
 
       isBusy = true;
       verifyBtn.disabled = true;
-      setVisualState("scanning", "СКАНИРОВАНИЕ", "Приложите палец", "Ожидаем подтверждение от биометрического сенсора...");
+      setVisualState("scanning", "SCANNING", "Use your fingerprint", "Waiting for the biometric sensor...");
 
       const proceed = () => {
         metaInfo.textContent = bm.isBiometricAvailable
-          ? `Тип сенсора: ${bm.biometricType || "unknown"}`
-          : "Биометрия недоступна на устройстве";
+          ? `Sensor type: ${bm.biometricType || "unknown"}`
+          : "Biometrics unavailable on this device";
 
         if (!bm.isBiometricAvailable) {
-          finishResult(false, "На этом устройстве биометрия недоступна или не настроена.");
+          finishResult(false, "Biometrics is unavailable or not set up on this device.");
           return;
         }
 
         const authenticateNow = () => {
           bm.authenticate(
-            { reason: hitlId ? `Одобрить заказ #${hitlId}` : "Подтвердите личность отпечатком пальца" },
+            { reason: hitlId ? `Approve order #${hitlId}` : "Confirm your identity with biometrics" },
             (isAuthenticated) => {
-              if (isAuthenticated) finishResult(true, "Отпечаток подтверждён.");
-              else finishResult(false, "Отпечаток не распознан или проверка отменена.");
+              if (isAuthenticated) finishResult(true, "Biometric check passed.");
+              else finishResult(false, "Not recognised, or the check was cancelled.");
             }
           );
         };
 
         if (!bm.isAccessGranted) {
           bm.requestAccess(
-            { reason: "Доступ к отпечатку пальца для подтверждения семейных заказов" },
+            { reason: "Biometric access to approve family orders" },
             (granted) => {
               if (!granted) {
                 settingsBtn.classList.remove("hidden");
-                finishResult(false, "Доступ к биометрии запрещён в настройках Telegram.");
+                finishResult(false, "Biometric access is blocked in Telegram settings.");
                 return;
               }
               authenticateNow();
@@ -268,12 +268,12 @@
       if (bm && !bm.isInited) {
         bm.init(() => {
           metaInfo.textContent = bm.isBiometricAvailable
-            ? `Датчик готов (${bm.biometricType || "biometric"})`
-            : "Биометрия не обнаружена на этом устройстве";
+            ? `Sensor ready (${bm.biometricType || "biometric"})`
+            : "No biometrics detected on this device";
         });
       }
     } else {
-      metaInfo.textContent = "Запущено вне Telegram";
+      metaInfo.textContent = "Opened outside Telegram";
     }
 
     verifyBtn.addEventListener("click", runBiometricCheck);
