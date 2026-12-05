@@ -65,13 +65,16 @@ def resolve_llm_profile(
             r_base = "https://api.groq.com/openai/v1"
         if not r_model:
             r_model = (
-                "qwen/qwen3.8-27b"
+                "openai/gpt-oss-120b"
                 if ("groq.com" in r_base or r_key.startswith("gsk_"))
                 else "gpt-4o-mini"
             )
 
     if not r_vision:
-        r_vision = r_model
+        if ("groq.com" in r_base or r_key.startswith("gsk_")) and "gpt-oss" in r_model:
+            r_vision = "qwen/qwen3.8-27b"
+        else:
+            r_vision = r_model
     if not env_stt:
         env_stt = (
             "whisper-large-v3-turbo"

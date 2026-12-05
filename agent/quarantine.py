@@ -107,7 +107,7 @@ class QuarantineExtractor:
     ) -> None:
         self.api_key = (api_key if api_key is not None else settings.openai_api_key).strip()
         self.base_url = (base_url if base_url is not None else settings.openai_base_url).strip()
-        self.model = (model if model is not None else settings.llm_model).strip() or "qwen/qwen3.8-27b"
+        self.model = (model if model is not None else settings.llm_model).strip() or "openai/gpt-oss-120b"
         self.use_llm = use_llm
 
     @property

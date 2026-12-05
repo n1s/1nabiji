@@ -128,7 +128,7 @@ class GuardLLMInspector:
         if self.api_key.startswith("gsk_") and not self.base_url:
             self.base_url = "https://api.groq.com/openai/v1"
             if self.model == "gpt-4o-mini":
-                self.model = "qwen/qwen3.8-27b"
+                self.model = "openai/gpt-oss-120b"
 
     @property
     def has_valid_key(self) -> bool:
