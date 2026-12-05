@@ -1,38 +1,53 @@
+"""Unified voice gateway over pluggable providers (see providers.py).
+
+Keeps the dev branch's public surface (`transcribe`, `synthesize`, `health`) so
+existing callers and tests keep working, and adds:
+
+  * provider switching per request (`provider=` / `tts_provider=`)
+  * env-level preference (`VOICE_STT_PROVIDER`, `VOICE_TTS_PROVIDER`)
+  * `tts_stream()` for true HTTP streaming (our ElevenLabs driver)
+  * `mint_stt_token()` for browser-side Scribe (single-use token)
+
+Provider selection is in providers.select_stt_provider / select_tts_provider;
+`auto` picks the first configured provider in preference order, so a machine
+with only ELEVENLABS_API_KEY works, and one with both uses Groq for STT
+(cheaper) and ElevenLabs for TTS (required for Georgian).
+"""
+
 from __future__ import annotations
 
-import base64
-import os
+import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx
+from app.voice.providers import (
+    GEORGIAN_TTS_MODELS,
+    VoiceError,
+    provider_matrix,
+    select_stt_provider,
+    select_tts_provider,
+)
 
-from agent.voice import GroqSpeechClient
+logger = logging.getLogger(__name__)
+
+_BCP47 = {"ka": "ka-GE", "ru": "ru-RU", "en": "en-US"}
 
 
 class VoiceGatewayService:
-    """Unified Georgian Voice Layer: Groq Whisper STT + ElevenLabs `eleven_v4` STT/TTS."""
-
-    def __init__(self) -> None:
-        self.whisper = GroqSpeechClient()
-        self.elevenlabs_api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
-        self.elevenlabs_voice_id = (
-            os.getenv("ELEVENLABS_VOICE_ID", "").strip() or "21m00Tcm4TlvDq8ikWAM"
-        )
-        self.elevenlabs_model = os.getenv("ELEVENLABS_MODEL", "eleven_v4").strip() or "eleven_v4"
-
-    @property
-    def elevenlabs_configured(self) -> bool:
-        k = self.elevenlabs_api_key.lower()
-        return bool(k) and not any(b in k for b in ("placeholder", "changeme", "your_key"))
+    """STT/TTS facade. Stateless per call; providers are constructed on demand
+    so env changes (and tests) take effect without a restart."""
 
     def health(self) -> dict[str, Any]:
+        stt = select_stt_provider()
+        tts = select_tts_provider()
         return {
             "ok": True,
-            "whisper_stt_configured": self.whisper.has_valid_key,
-            "whisper_model": self.whisper.model,
-            "elevenlabs_configured": self.elevenlabs_configured,
-            "elevenlabs_model": self.elevenlabs_model,
+            "stt_provider": getattr(stt, "name", None),
+            "tts_provider": getattr(tts, "name", None),
+            "providers": provider_matrix(),
+            "georgian_tts_models": sorted(GEORGIAN_TTS_MODELS),
             "supported_languages": ["ka", "ru", "en"],
+            "browser_fallback": True,
         }
 
     async def transcribe(
@@ -44,45 +59,20 @@ class VoiceGatewayService:
         language: str = "ka",
         provider: str = "auto",
     ) -> dict[str, Any]:
-        pref = (provider or "auto").lower()
-        if pref in ("auto", "whisper") and self.whisper.has_valid_key:
-            res = await self.whisper.transcribe(
-                audio_bytes=audio_bytes,
-                filename=filename,
-                content_type=content_type,
-                language=language,
+        chosen = select_stt_provider(provider)
+        if chosen is None:
+            raise VoiceError(
+                "No STT provider configured (set OPENAI_API_KEY for Groq Whisper "
+                "or ELEVENLABS_API_KEY for ElevenLabs)."
             )
-            return {
-                "text": res.text,
-                "language": res.language,
-                "provider": "groq_whisper",
-                "model": res.model,
-                "used_stt": res.used_stt,
-            }
-
-        if pref in ("auto", "elevenlabs") and self.elevenlabs_configured:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                files = {"file": (filename, audio_bytes, content_type)}
-                data = {"model_id": "scribe_v1", "language_code": language}
-                resp = await client.post(
-                    "https://api.elevenlabs.io/v1/speech-to-text",
-                    headers={"xi-api-key": self.elevenlabs_api_key},
-                    files=files,
-                    data=data,
-                )
-                resp.raise_for_status()
-                body = resp.json()
-            return {
-                "text": str(body.get("text") or "").strip(),
-                "language": language,
-                "provider": "elevenlabs",
-                "model": "scribe_v1",
-                "used_stt": True,
-            }
-
-        raise RuntimeError(
-            "No STT provider configured (set OPENAI_API_KEY for Groq Whisper or ELEVENLABS_API_KEY)."
+        result = await chosen.stt_transcribe(
+            audio=audio_bytes,
+            filename=filename,
+            content_type=content_type,
+            language=language,
         )
+        result.setdefault("used_stt", True)
+        return result
 
     async def synthesize(
         self,
@@ -90,43 +80,40 @@ class VoiceGatewayService:
         text: str,
         language: str = "ka",
         voice_id: str | None = None,
+        provider: str = "auto",
     ) -> dict[str, Any]:
-        if not self.elevenlabs_configured:
+        """Buffered TTS (base64). Falls back to browser Web Speech when no
+        provider is configured, so /chat always has *some* voice."""
+        chosen = select_tts_provider(provider)
+        if chosen is None:
             return {
                 "ok": True,
                 "provider": "browser_webspeech_fallback",
                 "language": language,
-                "lang_bcp47": "ka-GE" if language == "ka" else ("ru-RU" if language == "ru" else "en-US"),
+                "lang_bcp47": _BCP47.get(language, "en-US"),
                 "text": text,
                 "audio_base64": None,
                 "mime_type": None,
             }
+        payload = await chosen.tts_base64(text=text, language=language)
+        return {"ok": True, **payload}
 
-        vid = (voice_id or self.elevenlabs_voice_id).strip()
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            resp = await client.post(
-                f"https://api.elevenlabs.io/v1/text-to-speech/{vid}",
-                headers={
-                    "xi-api-key": self.elevenlabs_api_key,
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "text": text,
-                    "model_id": self.elevenlabs_model,
-                },
-            )
-            resp.raise_for_status()
-            audio_b64 = base64.b64encode(resp.content).decode("ascii")
+    async def tts_stream(
+        self, *, text: str, language: str = "ka", provider: str = "auto"
+    ) -> AsyncIterator[bytes] | None:
+        """Streaming TTS for progressive playback. None = no provider (caller
+        should fall back to browser speech)."""
+        chosen = select_tts_provider(provider)
+        if chosen is None:
+            return None
+        return chosen.tts_stream(text=text, language=language)
 
-        return {
-            "ok": True,
-            "provider": "elevenlabs",
-            "model": self.elevenlabs_model,
-            "language": language,
-            "text": text,
-            "audio_base64": audio_b64,
-            "mime_type": "audio/mpeg",
-        }
+    async def mint_stt_token(self, provider: str = "auto") -> dict[str, Any]:
+        """Single-use token for browser-side realtime STT."""
+        chosen = select_stt_provider(provider)
+        if chosen is None:
+            raise VoiceError("no_stt_provider_configured")
+        return await chosen.mint_stt_token()
 
 
 voice_service = VoiceGatewayService()
