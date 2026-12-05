@@ -159,3 +159,47 @@ def test_front_pass_wins_over_basic_auth_pass(clean_env) -> None:
 def test_auth_disabled_without_password(clean_env) -> None:
     c = _env_app(clean_env, {"BASIC_AUTH_USER": "family"})
     assert c.get("/").status_code == 200
+
+
+# --- cookie login (password page, no browser popup) --------------------------
+
+def test_cookie_roundtrip_and_tamper() -> None:
+    from app.security import access_cookie_valid, make_access_cookie
+
+    token = make_access_cookie()
+    assert access_cookie_valid(token) is True
+    issued, _, sig = token.partition(".")
+    assert access_cookie_valid(f"{issued}.{'0' * 64}") is False
+    assert access_cookie_valid("garbage") is False
+    assert access_cookie_valid("") is False
+
+
+def test_login_page_has_no_username_field() -> None:
+    """Password-only: exactly one input, and it is type=password."""
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parents[2] / "client" / "ui" / "login.html").read_text()
+    import re as _re
+    inputs = _re.findall(r"<input[^>]*>", html)
+    pw_inputs = [i for i in inputs if 'type="password"' in i]
+    assert len(pw_inputs) == 1, f"expected exactly one password input, got {pw_inputs}"
+    assert 'name="user"' not in html and 'name="username"' not in html
+    assert "<script" not in html.lower(), "login must work without JavaScript"
+    assert 'action="/unlock"' in html
+
+
+def test_navigation_redirects_to_login_instead_of_challenging() -> None:
+    """A browser navigation must get 303 to /login, never a WWW-Authenticate
+    header — that header is what triggers the native popup."""
+    c = TestClient(make_app(user="family", password="s3cret"))
+    r = c.get("/", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login"
+    assert "www-authenticate" not in {k.lower() for k in r.headers}
+
+
+def test_api_call_still_gets_401_challenge() -> None:
+    c = TestClient(make_app(user="family", password="s3cret"))
+    r = c.get("/", headers={"Accept": "application/json"})
+    assert r.status_code == 401
+    assert "Basic" in r.headers["www-authenticate"]

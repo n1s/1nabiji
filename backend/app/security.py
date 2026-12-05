@@ -15,6 +15,15 @@ Both are opt-in via env so local development stays frictionless:
     BASIC_AUTH_USER / FRONT_PASS          unset => auth disabled
                                           (FRONT_PASS wins; BASIC_AUTH_PASS is a
                                           backwards-compatible fallback)
+
+Two ways in, both password-only for humans:
+
+  * **Cookie gate (default for browsers)** — /login shows a single password
+    field, POST /unlock verifies it and sets a signed HttpOnly cookie. No
+    JavaScript, no browser popup. This is what a visitor sees.
+  * **HTTP Basic** — still accepted, so `curl -u user:pass` and tests work.
+    The browser popup only appears if a request *asks* for basic auth, which
+    we no longer do (we redirect to /login instead).
     RATE_LIMIT_PER_MIN                    default 60 requests/min/IP
     RATE_LIMIT_BURST                      default 20
 
@@ -32,6 +41,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 import os
 import secrets
 import threading
@@ -40,16 +51,54 @@ from collections import deque
 
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 # Paths that must stay reachable without credentials or limits.
 _EXEMPT_PREFIXES = (
     "/health",
+    "/login",   # the password page itself must be reachable unauthenticated
+    "/unlock",
+    "/logout",
     "/api/channels/telegram",  # Telegram pushes biometric verifications here
     "/telegram/webhook",
     "/docs",
     "/openapi.json",
 )
+
+
+COOKIE_NAME = "1nabiji_access"
+COOKIE_TTL_SEC = int(os.environ.get("ACCESS_COOKIE_TTL_SEC", str(7 * 24 * 3600)))
+
+
+def _cookie_secret() -> bytes:
+    """Signing key for the access cookie.
+
+    Derived from the password so there is no extra secret to configure: knowing
+    the password is already sufficient to log in, so it adds no new exposure.
+    """
+    base = (os.getenv("FRONT_PASS", "") or os.getenv("BASIC_AUTH_PASS", "")).encode()
+    return hashlib.sha256(b"1nabiji-access|" + base).digest()
+
+
+def make_access_cookie() -> str:
+    """`<issued_at>.<hmac>` — stateless, tamper-evident, expiring."""
+    issued = str(int(time.time()))
+    sig = hmac.new(_cookie_secret(), issued.encode(), hashlib.sha256).hexdigest()
+    return f"{issued}.{sig}"
+
+
+def access_cookie_valid(value: str) -> bool:
+    if not value or "." not in value:
+        return False
+    issued, _, sig = value.partition(".")
+    expected = hmac.new(_cookie_secret(), issued.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return False
+    try:
+        age = time.time() - int(issued)
+    except ValueError:
+        return False
+    return 0 <= age <= COOKIE_TTL_SEC
 
 
 def _is_exempt(path: str) -> bool:
@@ -105,25 +154,39 @@ class AccessGuardMiddleware(BaseHTTPMiddleware):
             return fwd.split(",")[0].strip()
         return request.client.host if request.client else "unknown"
 
-    def _check_auth(self, request: Request) -> Response | None:
-        if not self.auth_enabled:
-            return None
+    def _basic_ok(self, request: Request) -> bool:
+        """True when a valid HTTP Basic credential was supplied."""
         header = request.headers.get("authorization", "")
         if not header.lower().startswith("basic "):
-            return self._challenge()
+            return False
         try:
             raw = base64.b64decode(header.split(" ", 1)[1], validate=True).decode("utf-8", "replace")
             user, _, password = raw.partition(":")
         except (binascii.Error, ValueError):
-            return self._challenge()
+            return False
         ok_user = secrets.compare_digest(user, self.user)
         ok_pass = secrets.compare_digest(password, self.password)
-        if ok_user and ok_pass:
-            return None
-        return self._challenge()
+        return ok_user and ok_pass
 
-    @staticmethod
-    def _challenge() -> Response:
+    def _check_auth(self, request: Request) -> Response | None:
+        """None = allowed. A Response = refuse (redirect for pages, 401 for API).
+
+        Cookie first (the login form), then HTTP Basic (curl/tests). We never
+        send a WWW-Authenticate challenge for navigations, because that is what
+        makes the browser show its native popup.
+        """
+        if not self.auth_enabled:
+            return None
+
+        if access_cookie_valid(request.cookies.get(COOKIE_NAME, "")):
+            return None
+        if self._basic_ok(request):
+            return None
+
+        wants_html = "text/html" in request.headers.get("accept", "")
+        is_navigation = request.method in ("GET", "HEAD") and wants_html
+        if is_navigation:
+            return RedirectResponse("/login", status_code=303)
         return PlainTextResponse(
             "Authentication required",
             status_code=401,

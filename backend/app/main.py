@@ -207,6 +207,55 @@ def create_monolith_app() -> FastAPI:
             """
         )
 
+    # --- password gate (no JavaScript, no browser popup) -------------------
+    # The middleware redirects unauthenticated navigations here; /login and
+    # /unlock are exempt so they stay reachable. The cookie is signed with a key
+    # derived from FRONT_PASS (see app/security.py).
+    from fastapi import Form
+    from fastapi.responses import RedirectResponse
+
+    from app.security import COOKIE_NAME, access_cookie_valid, make_access_cookie
+
+    def _login_page(next_url: str = "/", error: str = "") -> HTMLResponse:
+        html = (UI_DIR / "login.html").read_text(encoding="utf-8")
+        err = f'<div class="err">{error}</div>' if error else ""
+        # Only same-site relative targets are allowed, so `next` cannot be used
+        # as an open redirect.
+        safe_next = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/"
+        html = html.replace("{{NEXT}}", safe_next).replace("{{ERROR}}", err)
+        return HTMLResponse(html)
+
+    @monolith.get("/login", include_in_schema=False)
+    async def login_page(next: str = "/", error: str = "") -> HTMLResponse:
+        return _login_page(next, error)
+
+    @monolith.post("/unlock", include_in_schema=False)
+    async def unlock(password: str = Form(""), next: str = Form("/")):
+        import os as _os
+        import secrets as _secrets
+
+        expected = _os.getenv("FRONT_PASS", "") or _os.getenv("BASIC_AUTH_PASS", "")
+        if not expected or not _secrets.compare_digest(password, expected):
+            return _login_page(next, "Wrong password. Try again.")
+        target = next if next.startswith("/") and not next.startswith("//") else "/"
+        resp = RedirectResponse(target, status_code=303)
+        resp.set_cookie(
+            COOKIE_NAME,
+            make_access_cookie(),
+            max_age=7 * 24 * 3600,
+            httponly=True,
+            samesite="lax",
+            secure=True,
+            path="/",
+        )
+        return resp
+
+    @monolith.get("/logout", include_in_schema=False)
+    async def logout() -> RedirectResponse:
+        resp = RedirectResponse("/login", status_code=303)
+        resp.delete_cookie(COOKIE_NAME, path="/")
+        return resp
+
     @monolith.get("/", include_in_schema=False)
     async def ui_root() -> FileResponse:
         """Client GUI: the parent shopping chat is the product entry point."""
