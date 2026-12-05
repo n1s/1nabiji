@@ -1,4 +1,4 @@
-# 1nabiji / ZariCart — Unified Modular Monolith Architecture
+# 1nabiji — Unified Modular Monolith Architecture
 
 All services run cleanly inside [`app/main.py`](../app/main.py) (port `8000`) while preserving independent domain engines (`merchant/`, `guard/`, `payment/`, `agent/`) and thin contract facades (`app/*`) mapped to [`app/contracts/schemas.py`](../app/contracts/schemas.py).
 

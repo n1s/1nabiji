@@ -21,7 +21,7 @@ from agent.storage import AgentHistoryDatabase
 from agent.vision import VisionDefectInspector
 from app import main as app_main
 from app.channels.telegram.bot import verify_telegram_init_data
-from app.contracts.schemas import DecisionStatus, OrderStatus
+from app_contracts.schemas import DecisionStatus, OrderStatus
 from guard import main as guard_main
 from guard.audit_log import GuardDatabase
 from guard.firewall import GuardFirewall
@@ -283,6 +283,12 @@ def test_store_policy_voice_and_telegram_contracts(
     assert tg_d["payment_status"] == "Succeeded"
 
     # 4. Voice TTS WebSpeech fallback & health
+    #    Force the unconfigured path: this test asserts the *browser fallback*
+    #    contract, so a real ELEVENLABS_API_KEY in the developer's env must not
+    #    make it hit the network (it would 401 on the free-tier abuse gate and
+    #    turn a contract test into a flaky network test).
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     vh = isolated_monolith.get("/api/voice/health")
     assert vh.status_code == 200
     assert "ka" in vh.json()["supported_languages"]

@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>1nabiji — Shopping</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-role="parent">
+
+<header class="bar">
+  <div class="bar-left">
+    <span class="logo">1nabiji</span>
+    <span class="pill" id="langPill">ქართული</span>
+  </div>
+  <div class="bar-right">
+    <button class="icon-btn" id="langBtn" title="Switch language">KA / EN</button>
+    <button class="icon-btn" id="ordersBtn" title="My orders">📋</button>
+    <a class="icon-btn" href="/family" title="Family panel">👤</a>
+  </div>
+</header>
+
+<main id="chatLog" class="chat-log" aria-live="polite"></main>
+
+<section id="basketCard" class="card hidden" aria-label="Basket">
+  <div class="card-head">
+    <strong id="basketVenue">Basket</strong>
+    <span id="basketTotal" class="total"></span>
+  </div>
+  <ul id="basketLines" class="lines"></ul>
+  <div class="card-actions">
+    <button id="confirmBtn" class="btn primary" disabled>Confirm &amp; pay</button>
+    <button id="cancelBtn" class="btn">Cancel</button>
+  </div>
+  <p id="decisionNote" class="note"></p>
+</section>
+
+<footer class="composer">
+  <button id="micBtn" class="mic" title="Speak" aria-label="Speak">🎙️</button>
+  <input id="chatInput" type="text" placeholder="What should I buy?" autocomplete="off">
+  <button id="sendBtn" class="send" aria-label="Send">➤</button>
+</footer>
+
+<div id="toast" class="toast hidden"></div>
+
+<script type="module">
+import { api, chat, esc, gel, getMandateId } from "/static/api.js";
+
+/* Language: the agent returns reply_ka AND reply_en, so switching is a view
+ * concern — no second request, no server state. */
+let lang = localStorage.getItem("1nabiji_lang") || "ka";
+const sessionId = "senior_" + Math.random().toString(36).slice(2, 8);
+
+const el = (id) => document.getElementById(id);
+const log = el("chatLog");
+let lastTurn = null;
+let audioEl = null;
+
+function t(ka, en) { return lang === "ka" ? ka : en; }
+
+function toast(msg, ms = 3200) {
+  const node = el("toast");
+  node.textContent = msg;
+  node.classList.remove("hidden");
+  clearTimeout(node._timer);
+  node._timer = setTimeout(() => node.classList.add("hidden"), ms);
+}
+
+function bubble(role, text, meta) {
+  const wrap = document.createElement("div");
+  wrap.className = `bubble ${role}`;
+  const body = document.createElement("div");
+  body.className = "bubble-body";
+  body.innerHTML = esc(text).replace(/\n/g, "<br>");
+  wrap.appendChild(body);
+  if (meta) {
+    const m = document.createElement("div");
+    m.className = "bubble-meta";
+    m.textContent = meta;
+    wrap.appendChild(m);
+  }
+  log.appendChild(wrap);
+  log.scrollTop = log.scrollHeight;
+  return wrap;
+}
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  el("langPill").textContent = lang === "ka" ? "ქართული" : "English";
+  el("chatInput").placeholder = t("რა უნდა ვიყიდოთ?", "What should I buy?");
+  el("confirmBtn").textContent = t("დადასტურება და გადახდა", "Confirm & pay");
+  el("cancelBtn").textContent = t("გაუქმება", "Cancel");
+  localStorage.setItem("1nabiji_lang", lang);
+  if (lastTurn) renderBasket(lastTurn);
+}
+
+/* --- basket ------------------------------------------------------------- */
+
+function renderBasket(data) {
+  lastTurn = data;
+  const basket = data && data.basket;
+  if (!basket) {
+    el("basketCard").classList.add("hidden");
+    return;
+  }
+  el("basketCard").classList.remove("hidden");
+  el("basketVenue").textContent = basket.venue_name || t("კალათა", "Basket");
+  el("basketTotal").textContent = gel(basket.total_gel);
+
+  const lines = el("basketLines");
+  lines.innerHTML = "";
+  (basket.lines || []).forEach((line) => {
+    const li = document.createElement("li");
+    const name = lang === "ka" ? line.name_ka || line.name_en : line.name_en || line.name_ka;
+    li.innerHTML = `<span>${esc(name)} × ${line.quantity}</span>
+                    <span class="mono">${gel(line.line_total_gel)}</span>`;
+    lines.appendChild(li);
+  });
+
+  el("confirmBtn").disabled = !data.awaiting_confirmation;
+  const note = el("decisionNote");
+  if (data.policy_decision) {
+    note.textContent = `${t("გადაწყვეტილება", "Decision")}: ${data.policy_decision}` +
+      (data.hitl_request_id ? ` · ${t("ოჯახის დადასტურება", "family approval")} ${data.hitl_request_id}` : "");
+  } else {
+    note.textContent = "";
+  }
+}
+
+/* --- send --------------------------------------------------------------- */
+
+async function send(text, confirmIntent = false) {
+  const message = text || el("chatInput").value.trim();
+  if (!message && !confirmIntent) return;
+  if (!confirmIntent) {
+    el("chatInput").value = "";
+    bubble("user", message);
+  }
+  el("sendBtn").disabled = true;
+  const thinking = bubble("agent thinking", t("ვფიქრობ…", "Thinking…"));
+
+  const res = await chat({
+    session_id: sessionId,
+    message: confirmIntent ? "დიახ" : message,
+    language: "auto",
+    mandate_id: getMandateId() || null,
+    confirm_intent: confirmIntent,
+    checkout_mode: "recurring",
+  });
+  thinking.remove();
+  el("sendBtn").disabled = false;
+
+  if (!res.ok || !res.data) {
+    bubble("agent error", t("ბოდიში, ვერ დავუკავშირდი. სცადეთ ხელახლა.",
+                             "Sorry, I could not reach the service. Please try again."));
+    return;
+  }
+
+  const data = res.data;
+  const reply = lang === "ka" ? data.reply_ka || data.reply_en : data.reply_en || data.reply_ka;
+  const meta = [data.policy_decision, data.payment_status].filter(Boolean).join(" · ");
+  bubble("agent", reply, meta);
+  renderBasket(data);
+
+  if (data.order_id && data.payment_status === "Succeeded") {
+    toast(t(`შეკვეთა ${data.order_id} გადახდილია`, `Order ${data.order_id} paid`));
+  }
+  speak(reply);
+}
+
+/* --- voice out (progressive, falls back to browser speech) -------------- */
+
+async function speak(text) {
+  if (!text) return;
+  try {
+    if (audioEl) { audioEl.pause(); audioEl = null; }
+    const r = await fetch("/api/voice/tts/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, language: lang, provider: "auto" }),
+    });
+    if (!r.ok) return browserSpeak(text);
+    const blob = await r.blob();
+    if (!blob.size) return browserSpeak(text);
+    audioEl = new Audio(URL.createObjectURL(blob));
+    await audioEl.play();
+  } catch {
+    browserSpeak(text);
+  }
+}
+
+function browserSpeak(text) {
+  if (!("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang === "ka" ? "ka-GE" : "en-US";
+  speechSynthesis.speak(u);
+}
+
+/* --- orders ------------------------------------------------------------- */
+
+async function showOrders() {
+  const res = await api.get("/guard/audit?limit=20");
+  const rows = (res.ok && Array.isArray(res.data) ? res.data : [])
+    .filter((r) => ["pay", "refund", "hitl_decision"].includes(r.action))
+    .slice(0, 10);
+  if (!rows.length) {
+    bubble("agent", t("შეკვეთები ჯერ არ არის.", "No orders yet."));
+    return;
+  }
+  const text = rows
+    .map((r) => `• ${r.action} · ${r.subject} · ${r.reason || ""}`)
+    .join("\n");
+  bubble("agent", t("თქვენი შეკვეთები:", "Your orders:") + "\n" + text);
+}
+
+/* --- wire up ------------------------------------------------------------ */
+
+el("sendBtn").addEventListener("click", () => send());
+el("chatInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+});
+el("confirmBtn").addEventListener("click", () => send("", true));
+el("cancelBtn").addEventListener("click", () => {
+  renderBasket(null);
+  bubble("agent", t("კალათა გაუქმებულია.", "Basket cancelled."));
+});
+el("langBtn").addEventListener("click", () => {
+  lang = lang === "ka" ? "en" : "ka";
+  applyLang();
+});
+el("ordersBtn").addEventListener("click", showOrders);
+el("micBtn").addEventListener("click", () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast(t("ხმა არ არის ხელმისაწვდომი", "Voice not available")); return; }
+  const rec = new SR();
+  rec.lang = lang === "ka" ? "ka-GE" : "en-US";
+  rec.onresult = (ev) => { el("chatInput").value = ev.results[0][0].transcript; send(); };
+  rec.start();
+});
+
+applyLang();
+bubble("agent", t(
+  "გამარჯობა! რა უნდა ვიყიდოთ დღეს?",
+  "Hello! What should we buy today?"
+));
+</script>
+</body>
+</html>

@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>1nabiji — Family</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+
+<header class="bar">
+  <div class="bar-left">
+    <span class="logo">1nabiji</span>
+    <span class="pill">Family</span>
+  </div>
+  <div class="bar-right">
+    <a class="icon-btn" href="/chat" title="Parent view">💬</a>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button class="tab on" data-tab="limits">Limits</button>
+  <button class="tab" data-tab="categories">Categories</button>
+  <button class="tab" data-tab="shops">Shops</button>
+  <button class="tab" data-tab="orders">Orders</button>
+  <button class="tab" data-tab="approvals">Approvals</button>
+  <button class="tab" data-tab="card">Card</button>
+</nav>
+
+<main class="page">
+
+  <!-- LIMITS -->
+  <section class="section" data-panel="limits">
+    <h2>Spending limits</h2>
+    <div class="row">
+      <div>
+        <div class="row-label">Daily limit</div>
+        <div class="row-hint">Total the parent may spend per day</div>
+      </div>
+      <div class="stepper">
+        <button data-step="daily_limit_gel" data-delta="-5">−</button>
+        <span class="row-value" id="v-daily">—</span>
+        <button data-step="daily_limit_gel" data-delta="5">+</button>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <div class="row-label">Automatic approval</div>
+        <div class="row-hint">Above this, your biometric approval is required</div>
+      </div>
+      <div class="stepper">
+        <button data-step="per_order_auto_limit_gel" data-delta="-5">−</button>
+        <span class="row-value" id="v-auto">—</span>
+        <button data-step="per_order_auto_limit_gel" data-delta="5">+</button>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <div class="row-label">Orders per day</div>
+        <div class="row-hint">Hard cap on the number of orders</div>
+      </div>
+      <div class="stepper">
+        <button data-step="max_orders_per_day" data-delta="-1">−</button>
+        <span class="row-value" id="v-orders">—</span>
+        <button data-step="max_orders_per_day" data-delta="1">+</button>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <div class="row-label">Refund cap</div>
+        <div class="row-hint">Maximum automatic refund without asking you</div>
+      </div>
+      <div class="stepper">
+        <button data-step="auto_refund_limit_gel" data-delta="-5">−</button>
+        <span class="row-value" id="v-refund">—</span>
+        <button data-step="auto_refund_limit_gel" data-delta="5">+</button>
+      </div>
+    </div>
+    <p class="note" id="limitsNote"></p>
+  </section>
+
+  <!-- CATEGORIES -->
+  <section class="section hidden" data-panel="categories">
+    <h2>Blocked categories</h2>
+    <p class="row-hint" style="margin-bottom:12px">
+      Tapping a blocked category on/off. Removing alcohol or tobacco needs biometric confirmation.
+    </p>
+    <div class="chips" id="catChips"></div>
+  </section>
+
+  <!-- SHOPS -->
+  <section class="section hidden" data-panel="shops">
+    <h2>Preferred shops</h2>
+    <p class="row-hint" style="margin-bottom:12px">At least one shop must stay selected.</p>
+    <div class="chips" id="shopChips"></div>
+  </section>
+
+  <!-- ORDERS -->
+  <section class="section hidden" data-panel="orders">
+    <h2>Order history</h2>
+    <div class="list" id="ordersList"></div>
+  </section>
+
+  <!-- APPROVALS -->
+  <section class="section hidden" data-panel="approvals">
+    <h2>Waiting for your approval</h2>
+    <div class="list" id="approvalsList"></div>
+    <p class="note">Approving above the automatic limit requires biometric confirmation.</p>
+  </section>
+
+  <!-- CARD -->
+  <section class="section hidden" data-panel="card">
+    <h2>Payment card</h2>
+    <div class="list" id="cardsList"></div>
+    <p class="note">
+      Cards are added in a secure form; only the last 4 digits are ever shown here.
+    </p>
+  </section>
+
+</main>
+
+<div id="toast" class="toast hidden"></div>
+
+<script type="module">
+import {
+  api, createMandate, decideHitl, esc, gel, formatTime,
+  getMandateId, listAudit, listCards, listHitl, listMandates,
+  patchMandate, setMandateId,
+} from "/static/api.js";
+
+const el = (id) => document.getElementById(id);
+const DEFAULT_BLOCKED = ["alcohol", "tobacco", "gift_card"];
+const DEFAULT_SHOPS = ["carrefour_ge", "goodwill_ge", "agrohub_ge", "wolt_market_ge", "2nabiji_ge"];
+
+let mandate = null;
+
+function toast(msg, ms = 3000) {
+  const n = el("toast");
+  n.textContent = msg;
+  n.classList.remove("hidden");
+  clearTimeout(n._t);
+  n._t = setTimeout(() => n.classList.add("hidden"), ms);
+}
+
+/* --- tabs --------------------------------------------------------------- */
+
+el("tabs").addEventListener("click", (e) => {
+  const btn = e.target.closest(".tab");
+  if (!btn) return;
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t === btn));
+  document.querySelectorAll("[data-panel]").forEach((p) => {
+    p.classList.toggle("hidden", p.dataset.panel !== btn.dataset.tab);
+  });
+  if (btn.dataset.tab === "orders") loadOrders();
+  if (btn.dataset.tab === "approvals") loadApprovals();
+  if (btn.dataset.tab === "card") loadCards();
+});
+
+/* --- mandate load / save ------------------------------------------------ */
+
+async function loadMandate() {
+  const id = getMandateId();
+  if (id) {
+    const res = await api.get(`/guard/mandates/${id}`);
+    if (res.ok && res.data) { mandate = res.data; render(); return; }
+  }
+  // No usable id cached (cleared storage, new device): adopt the newest mandate
+  // from the server instead of creating another one with defaults.
+  const listed = await listMandates(1);
+  const newest = Array.isArray(listed.data) ? listed.data[0] : null;
+  if (newest && newest.mandate_id) {
+    setMandateId(newest.mandate_id);
+    mandate = newest;
+    render();
+    return;
+  }
+  // No mandate yet: create a default one so the panel is usable immediately.
+  const created = await createMandate({});
+  if (created.ok && created.data && created.data.mandate_id) {
+    setMandateId(created.data.mandate_id);
+    mandate = created.data;
+  } else {
+    mandate = {
+      daily_limit_gel: 60, per_order_auto_limit_gel: 40,
+      max_orders_per_day: 2, auto_refund_limit_gel: 25,
+      categories_blocked: DEFAULT_BLOCKED, merchants_allowed: DEFAULT_SHOPS,
+    };
+    toast("Showing defaults — backend not reachable");
+  }
+  render();
+}
+
+function render() {
+  el("v-daily").textContent = gel(mandate.daily_limit_gel);
+  el("v-auto").textContent = gel(mandate.per_order_auto_limit_gel);
+  el("v-orders").textContent = mandate.max_orders_per_day ?? "—";
+  el("v-refund").textContent = gel(mandate.auto_refund_limit_gel);
+
+  const blocked = new Set(mandate.categories_blocked || DEFAULT_BLOCKED);
+  const all = ["alcohol", "tobacco", "gift_card", "meat", "dairy", "bakery"];
+  el("catChips").innerHTML = all.map((c) => `
+    <button class="chip ${blocked.has(c) ? "on danger" : ""}" data-cat="${esc(c)}">
+      ${blocked.has(c) ? "🚫" : "✅"} ${esc(c.replace(/_/g, " "))}
+    </button>`).join("");
+
+  const shops = new Set(mandate.merchants_allowed || DEFAULT_SHOPS);
+  el("shopChips").innerHTML = DEFAULT_SHOPS.map((s) => `
+    <button class="chip ${shops.has(s) ? "on" : ""}" data-shop="${esc(s)}">
+      ${esc(s.replace(/_ge$/, "").replace(/_/g, " "))}
+    </button>`).join("");
+}
+
+async function save(patch, note = "Updated") {
+  // Edit the existing mandate. Creating a new one per click left dozens of
+  // orphaned mandates and an audit trail that could not answer "what is the
+  // limit now".
+  if (mandate && mandate.mandate_id) {
+    const res = await patchMandate(mandate.mandate_id, patch);
+    if (res.ok && res.data) {
+      mandate = res.data;
+      render();
+      el("limitsNote").textContent = `${note} · ${new Date().toLocaleTimeString()}`;
+      toast(note);
+      return;
+    }
+    toast("Could not save: " + (res.error?.detail || res.status));
+    return;
+  }
+  const res = await createMandate({ ...mandate, ...patch });
+  if (res.ok && res.data && res.data.mandate_id) {
+    mandate = res.data;
+    setMandateId(res.data.mandate_id);
+    render();
+    toast(note);
+  } else {
+    toast("Could not save: " + (res.error?.detail || res.status));
+  }
+}
+
+/* --- limits steppers ---------------------------------------------------- */
+
+document.querySelectorAll("[data-step]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const field = btn.dataset.step;
+    const delta = Number(btn.dataset.delta);
+    const current = Number(mandate[field] ?? 0);
+    const next = Math.max(field === "max_orders_per_day" ? 1 : 5, current + delta);
+    save({ [field]: next }, `${field.replace(/_/g, " ")} → ${next}`);
+  });
+});
+
+/* --- categories & shops ------------------------------------------------- */
+
+el("catChips").addEventListener("click", async (e) => {
+  const chip = e.target.closest("[data-cat]");
+  if (!chip) return;
+  const cat = chip.dataset.cat;
+  const blocked = new Set(mandate.categories_blocked || DEFAULT_BLOCKED);
+  const unblocking = blocked.has(cat);
+
+  if (unblocking && (cat === "alcohol" || cat === "tobacco")) {
+    const ok = confirm(
+      `Unblocking ${cat} requires biometric confirmation.\n\n` +
+      `Continue? (This demo records the intent; the guard enforces the rule.)`
+    );
+    if (!ok) return;
+  }
+  if (unblocking) blocked.delete(cat); else blocked.add(cat);
+  await save({ categories_blocked: [...blocked] }, `${cat} ${unblocking ? "unblocked" : "blocked"}`);
+});
+
+el("shopChips").addEventListener("click", async (e) => {
+  const chip = e.target.closest("[data-shop]");
+  if (!chip) return;
+  const shop = chip.dataset.shop;
+  const shops = new Set(mandate.merchants_allowed || DEFAULT_SHOPS);
+  if (shops.has(shop)) {
+    if (shops.size === 1) { toast("At least one shop must stay selected"); return; }
+    shops.delete(shop);
+  } else {
+    shops.add(shop);
+  }
+  await save({ merchants_allowed: [...shops] }, `${shop} ${shops.has(shop) ? "enabled" : "disabled"}`);
+});
+
+/* --- orders ------------------------------------------------------------- */
+
+async function loadOrders() {
+  const list = el("ordersList");
+  list.innerHTML = `<div class="empty">Loading…</div>`;
+  const [audit, pays] = await Promise.all([listAudit(60), api.get("/payment/history?limit=30")]);
+  const rows = (audit.ok && Array.isArray(audit.data) ? audit.data : [])
+    .filter((r) => ["pay", "refund", "hitl_decision"].includes(r.action))
+    .slice(0, 15);
+
+  if (!rows.length) { list.innerHTML = `<div class="empty">No orders yet.</div>`; return; }
+
+  const paidById = new Map(
+    (pays.ok && Array.isArray(pays.data) ? pays.data : []).map((p) => [String(p.order_id || p.pay_id), p])
+  );
+
+  list.innerHTML = rows.map((r) => {
+    const p = paidById.get(String(r.subject)) || {};
+    const status = p.status || r.action;
+    const cls = /succeed|approv|pay/i.test(status) ? "ok" : /declin|block/i.test(status) ? "err" : "warn";
+    return `<div class="item">
+      <div>
+        <div>${esc(r.action)} · <span class="mono">${esc(r.subject)}</span></div>
+        <div class="item-sub">${esc(formatTime(r.at))} · ${esc((r.reason || "").slice(0, 80))}</div>
+      </div>
+      <span class="badge ${cls}">${esc(status)}</span>
+    </div>`;
+  }).join("");
+}
+
+/* --- approvals ---------------------------------------------------------- */
+
+async function loadApprovals() {
+  const list = el("approvalsList");
+  list.innerHTML = `<div class="empty">Loading…</div>`;
+  const res = await listHitl(25);
+  const reqs = (res.ok && res.data && (res.data.requests || res.data)) || [];
+  const pending = (Array.isArray(reqs) ? reqs : []).filter((r) => r.status === "PENDING");
+
+  if (!pending.length) { list.innerHTML = `<div class="empty">Nothing waiting. 🎉</div>`; return; }
+
+  list.innerHTML = pending.map((r) => `
+    <div class="item">
+      <div>
+        <div>${gel(r.canonical_total_gel)} · <span class="mono">${esc(r.hitl_id || r.id)}</span></div>
+        <div class="item-sub">${esc(formatTime(r.created_at))}</div>
+      </div>
+      <div class="stepper">
+        <button data-approve="${esc(r.hitl_id || r.id)}" title="Approve">✅</button>
+        <button data-deny="${esc(r.hitl_id || r.id)}" title="Decline">❌</button>
+      </div>
+    </div>`).join("");
+}
+
+el("approvalsList").addEventListener("click", async (e) => {
+  const approveBtn = e.target.closest("[data-approve]");
+  const denyBtn = e.target.closest("[data-deny]");
+  if (!approveBtn && !denyBtn) return;
+
+  const id = (approveBtn || denyBtn).dataset.approve || (approveBtn || denyBtn).dataset.deny;
+  const approve = !!approveBtn;
+
+  let biometricVerified = false;
+  if (approve) {
+    // The guard refuses above the auto-limit without this. Real deployments
+    // replace confirm() with the Telegram BiometricManager Mini App.
+    biometricVerified = confirm(
+      "Confirm this purchase with biometrics?\n\n" +
+      "OK = verified (demo), Cancel = refuse."
+    );
+    if (!biometricVerified) return;
+  }
+
+  const res = await decideHitl(id, {
+    approve,
+    decidedBy: "family",
+    note: approve ? "Approved from family dashboard" : "Declined from family dashboard",
+    biometricVerified,
+  });
+  toast(res.ok ? (approve ? "Approved" : "Declined") : "Failed: " + (res.error?.detail || res.status));
+  loadApprovals();
+});
+
+/* --- cards -------------------------------------------------------------- */
+
+async function loadCards() {
+  const list = el("cardsList");
+  list.innerHTML = `<div class="empty">Loading…</div>`;
+  const res = await listCards();
+  const cards = (res.ok && (Array.isArray(res.data) ? res.data : res.data?.cards)) || [];
+  if (!cards.length) {
+    list.innerHTML = `<div class="empty">No card added yet.</div>`;
+    return;
+  }
+  list.innerHTML = cards.map((c) => `
+    <div class="item">
+      <div>
+        <div>${esc(c.card_mask || "····")}</div>
+        <div class="item-sub">${esc(c.expiry || "")} · ${esc(c.holder || "")}</div>
+      </div>
+      <span class="badge ok">active</span>
+    </div>`).join("");
+}
+
+loadMandate();
+</script>
+</body>
+</html>

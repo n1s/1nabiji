@@ -1,5 +1,5 @@
 [project]
-name = "zaricart-1nabiji"
+name = "1nabiji"
 version = "0.1.0"
 description = "Mandate-guarded Georgian grocery shopping agent (AP2, UCP, MCP, Flitt/TBC, Dual-LLM Quarantine, Vision)"
 readme = "AGENTS.md"

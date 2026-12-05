@@ -1,0 +1,81 @@
+"""Client GUI contract tests.
+
+The GUI is static HTML + ES modules, so the test surface is: the pages are
+served, they reference the shared API module, and they never embed a secret.
+That last one is the important guard — client/ is safe to make public.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+CLIENT_UI = Path(__file__).resolve().parents[2] / "client" / "ui"
+
+SECRET_PATTERNS = [
+    r"sk_[A-Za-z0-9]{16,}",          # ElevenLabs / OpenAI style
+    r"\b\d{9,10}:AA[A-Za-z0-9_-]{30,}",  # Telegram bot token
+    r"gsk_[A-Za-z0-9]{20,}",         # Groq
+]
+
+
+@pytest.fixture(scope="module")
+def client():
+    import sys
+
+    sys.path[:0] = ["backend", "contracts"]
+    from fastapi.testclient import TestClient
+
+    from app.main import create_monolith_app
+
+    return TestClient(create_monolith_app())
+
+
+def test_parent_chat_is_the_root(client) -> None:
+    r = client.get("/")
+    assert r.status_code == 200
+    body = r.text
+    assert "1nabiji" in body
+    assert "/static/api.js" in body, "must use the shared contract module"
+    assert "chatInput" in body
+
+
+def test_family_dashboard_served(client) -> None:
+    r = client.get("/family")
+    assert r.status_code == 200
+    body = r.text
+    for panel in ("limits", "categories", "shops", "orders", "approvals", "card"):
+        assert f'data-panel="{panel}"' in body, f"missing {panel} panel"
+
+
+def test_shared_api_module_served(client) -> None:
+    r = client.get("/static/api.js")
+    assert r.status_code == 200
+    assert "export const api" in r.text
+    assert "/agent/chat" in r.text
+
+
+def test_stylesheet_served(client) -> None:
+    r = client.get("/static/app.css")
+    assert r.status_code == 200
+    assert "--tap: 48px" in r.text, "elderly tap target must stay 48px"
+
+
+def test_no_secrets_in_client_tree() -> None:
+    offenders = []
+    for path in CLIENT_UI.rglob("*"):
+        if path.suffix not in {".html", ".js", ".css", ".json"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for pattern in SECRET_PATTERNS:
+            if re.search(pattern, text):
+                offenders.append(f"{path.name}: {pattern}")
+    assert not offenders, f"secret-looking strings in client/: {offenders}"
+
+
+def test_client_does_not_import_backend() -> None:
+    for path in CLIENT_UI.rglob("*.js"):
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        assert "from guard" not in text and "from backend" not in text

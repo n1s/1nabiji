@@ -44,13 +44,26 @@ tmp/
 data/raw/
 data/scraped/
 cloudflared.exe
+# Runtime state + keys. Listed for BOTH layouts: the repo moved services under
+# backend/ (option C), but these paths must stay ignored either way.
 guard/audit_guard.db*
-guard/keys/
 payment/payment_tbc.db*
 agent/agent_history.db*
 merchant/static/thumbs/
 solana_rail/keys*/
 solana_rail/state.json
+backend/guard/audit_guard.db*
+backend/guard/keys/
+backend/payment/payment_tbc.db*
+backend/agent/agent_history.db*
+backend/merchant/static/thumbs/
+backend/solana_rail/keys*/
+backend/solana_rail/state.json
+# Merchant catalog cache and translations are runtime data, not source.
+merchant/cache.json
+backend/merchant/cache.json
+merchant/translations.json
+backend/merchant/translations.json
 
 # Media / IDE
 media/
