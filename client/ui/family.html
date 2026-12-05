@@ -14,7 +14,7 @@
     <span class="pill">Family</span>
   </div>
   <div class="bar-right">
-    <a class="icon-btn" href="/chat" title="Parent view">💬</a>
+    <a class="icon-btn" href="/" title="Parent view">💬</a>
   </div>
 </header>
 
@@ -289,28 +289,68 @@ async function loadOrders() {
   const list = el("ordersList");
   list.innerHTML = `<div class="empty">Loading…</div>`;
   const [audit, pays] = await Promise.all([listAudit(60), api.get("/payment/history?limit=30")]);
-  const rows = (audit.ok && Array.isArray(audit.data) ? audit.data : [])
-    .filter((r) => ["pay", "refund", "hitl_decision"].includes(r.action))
-    .slice(0, 15);
 
-  if (!rows.length) { list.innerHTML = `<div class="empty">No orders yet.</div>`; return; }
+  const payments = pays.ok && Array.isArray(pays.data?.payments) ? pays.data.payments : [];
+  const refunds = pays.ok && Array.isArray(pays.data?.refunds) ? pays.data.refunds : [];
+  const auditEntries = (audit.ok && Array.isArray(audit.data?.entries) ? audit.data.entries : [])
+    .filter((r) => ["authorize_payment", "authorize_refund", "hitl_decision"].includes(r.action));
 
-  const paidById = new Map(
-    (pays.ok && Array.isArray(pays.data) ? pays.data : []).map((p) => [String(p.order_id || p.pay_id), p])
-  );
+  const items = [];
+  const seenOrders = new Set();
 
-  list.innerHTML = rows.map((r) => {
-    const p = paidById.get(String(r.subject)) || {};
-    const status = p.status || r.action;
-    const cls = /succeed|approv|pay/i.test(status) ? "ok" : /declin|block/i.test(status) ? "err" : "warn";
-    return `<div class="item">
+  for (const p of payments.slice(0, 15)) {
+    const label = p.order_id || p.pay_id;
+    seenOrders.add(String(label));
+    if (p.cart_id) seenOrders.add(String(p.cart_id));
+    const status = p.status || "Pending";
+    const cls = /succeed/i.test(status) ? "ok" : /fail|declin|block/i.test(status) ? "err" : "warn";
+    const link = p.solana_explorer_url
+      ? ` · <a href="${esc(p.solana_explorer_url)}" target="_blank" rel="noopener">Solana ↗</a>`
+      : (p.checkout_url ? ` · <a href="${esc(p.checkout_url)}" target="_blank" rel="noopener">Flitt ↗</a>` : "");
+    items.push(`<div class="item">
       <div>
-        <div>${esc(r.action)} · <span class="mono">${esc(r.subject)}</span></div>
-        <div class="item-sub">${esc(formatTime(r.at))} · ${esc((r.reason || "").slice(0, 80))}</div>
+        <div>${gel(p.amount_gel)} · <span class="mono">${esc(label)}</span></div>
+        <div class="item-sub">${esc(formatTime(p.created_at))} · ${esc(p.payment_rail || "tbc")}${link}</div>
       </div>
       <span class="badge ${cls}">${esc(status)}</span>
-    </div>`;
-  }).join("");
+    </div>`);
+  }
+
+  for (const rf of refunds.slice(0, 8)) {
+    const label = rf.order_id || rf.refund_id;
+    const status = rf.status || "Refunded";
+    const cls = /succeed|refund/i.test(status) ? "ok" : /fail|block/i.test(status) ? "err" : "warn";
+    items.push(`<div class="item">
+      <div>
+        <div>↩ ${gel(rf.refunded_gel ?? rf.requested_refund_gel)} · <span class="mono">${esc(label)}</span></div>
+        <div class="item-sub">${esc(formatTime(rf.created_at))} · ${esc(rf.defect_reason || "Refund")}</div>
+      </div>
+      <span class="badge ${cls}">${esc(status)}</span>
+    </div>`);
+  }
+
+  for (const r of auditEntries) {
+    if (items.length >= 20) break;
+    const det = r.details || {};
+    const subject = det.order_id || det.cart_id || det.hitl_id || det.mandate_id || r.event_id;
+    if (seenOrders.has(String(subject)) && /^(ALLOW|APPROVED)$/i.test(String(r.decision || ""))) continue;
+    const status = r.decision || r.action;
+    const cls = /allow|approv/i.test(status) ? "ok" : /block|den|reject/i.test(status) ? "err" : "warn";
+    const reason = det.reason || (det.amount_gel != null ? gel(det.amount_gel) : "");
+    items.push(`<div class="item">
+      <div>
+        <div>${esc(r.action)} · <span class="mono">${esc(subject)}</span></div>
+        <div class="item-sub">${esc(formatTime(r.timestamp))}${reason ? ` · ${esc(String(reason).slice(0, 80))}` : ""}</div>
+      </div>
+      <span class="badge ${cls}">${esc(status)}</span>
+    </div>`);
+  }
+
+  if (!items.length) {
+    list.innerHTML = `<div class="empty">No orders yet.</div>`;
+    return;
+  }
+  list.innerHTML = items.join("");
 }
 
 /* --- approvals ---------------------------------------------------------- */

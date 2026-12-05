@@ -8,11 +8,11 @@
  * Loaded from chat.html only when the server says voice is enabled.
  * No bundler: plain ES module, vendor-free. The Scribe WebSocket is opened
  * directly by the browser using a 15-minute single-use token from
- * /api/voice/scribe-token — the API key never reaches this file.
+ * /api/voice/stt-token — the API key never reaches this file.
  */
 
 const TTS_URL = "/api/voice/tts";
-const SCRIBE_TOKEN_URL = "/api/voice/scribe-token";
+const SCRIBE_TOKEN_URL = "/api/voice/stt-token";
 const SCRIBE_WS_BASE = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const SCRIBE_MODEL = window.ELEVENLABS_STT_MODEL || "scribe_v3_live";
 
