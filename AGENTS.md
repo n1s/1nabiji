@@ -16,7 +16,7 @@
 
 ## 2. Current Architecture & Implementation Status
 
-### Implemented & Verified (`30/30` pytest passing)
+### Implemented & Verified (`33/33` pytest passing, `9/9` Red-Team)
 
 | Service / Module | Directory | Port / Route | UI | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
@@ -24,13 +24,13 @@
 | **Merchant (MCP + UCP + x402 V2)** | `merchant/` (`app/store/`) | `8003` (or `/wolt`, `/ucp`, `/mcp`, `/api/store/*`) | `/ui` (`/store/ui`) | Live Wolt Tbilisi search + local `cache.json` fallback + merged 2Nabiji catalog (`1,444+` items), `{en, ka}` translations, UCP compare/cart/checkout/delivery, **x402 V2** (`HTTP 402` + `PAYMENT-REQUIRED` → 5-step Devnet RPC Verifier → `HTTP 200` + `PAYMENT-RESPONSE`), MCP JSON-RPC 2.0, malicious promo trap store. |
 | **Agent Guard & Policy** | `guard/` (`app/policy/`) | `8004` (or `/guard`, `/policy`, `/api/policy/*`) | `/ui` (`/policy/ui`) | Independent security boundary: Ed25519 AP2 Mandates, `VoiceIntentProof`, authoritative Merchant cart re-verification (`cart_hash`), live NBG GEL/USD FX (`300s` TTL), OpenAI-SDK Guard LLM + deterministic regex floor, HITL gate (`> 40 GEL`), refund blast-radius (`<= 25 GEL`), Solana Emergency Freeze enforcement, append-only SHA-256 hash-chain audit DB. |
 | **Payment Rail 1 & 2 (Flitt + TBC + Solana x402)** | `payment/` (`app/payment/`) | `8005` (or `/payment`, `/api/payment/callback`) | `/ui` (`/payment/ui`) | Zero-bypass token enforcement (`HTTP 403` without valid Guard Ed25519 token), `idempotency_key` anti-double-charge, **live Flitt GEL Gateway**, live TBC OAuth + commercial FX, bank rejection recovery, **x402 V2 Solana Devnet client** (`402` → `TransferChecked + SPL Memo` → `200` + Escrow refunds via injected executor), delegate-only Solana view (zero owner key access). |
-| **Solana Devnet Rail (Stages 9–10)** | `solana_rail/` | `/solana/*` | `/approve`, `/chat` | Key-separated daughter USDC wallet (`FamilyOwnerWallet` isolated from `PaymentDelegateView`), Devnet RPC client (`confirmed`), live GEL/USDC balance at NBG FX, `SPL Token Approve` + auto SOL gas topup, **Emergency Freeze (`SPL Token Revoke`)**, **x402 V2 Verifier + Escrow Refunds** (`EscrowMultisigKeyStore` Vault ATA ↔ Daughter ATA + `SPL Memo`). |
+| **Solana Devnet Rail (Stages 9–11)** | `solana_rail/` | `/solana/*` | `/approve`, `/chat` | Key-separated daughter USDC wallet (`FamilyOwnerWallet` isolated from `PaymentDelegateView`), Devnet RPC client (`confirmed`), live GEL/USDC balance at NBG FX, `SPL Token Approve` + auto SOL gas topup, **Emergency Freeze (`SPL Token Revoke`)**, **x402 V2 Verifier**, and **Native 2-of-3 SPL Multisig Escrow** (`Child + Guard + Merchant`: `Guard+Merchant` Delivery Settlement → Merchant ATA, `Child+Guard` Dispute Refund → Daughter ATA, `1-of-3` rejected). |
 | **Stage 5 Agent (LangGraph Dual-LLM + Vision)** | `agent/` (`app/agent/`) | `8006` (or `/agent`, `/api/agent/*`) | `/chat` | **LangGraph** `StateGraph` (`fetch_and_quarantine` → `planner_reason` → `policy_submit`), rail switcher (`solana_x402_escrow` / `tbc_sandbox_gel`), live 5-step x402 trace & Explorer links, MCP JSON-RPC 2.0 store calls, Georgian price comparison, isolated **Vision LLM** (`qwen/qwen3.8-27b`) inspecting uploaded or courier `proof_of_delivery` photos. |
 | **Voice Gateway** | `app/voice/` | `/api/voice/*` | `/chat` mic | Unified Georgian STT/TTS: Groq Whisper (`whisper-large-v3-turbo`) + ElevenLabs (`eleven_v4` for `ka`) with browser Web Speech fallback. |
 | **Telegram Biometry HITL Channel** | `app/channels/telegram/` | `/api/channels/telegram/*` (or standalone) | `/api/channels/telegram/biometry` | `aiogram 3` + auto `cloudflared` tunnel + `Telegram.WebApp.BiometricManager` (`Bot API 7.2+`) wired directly to `PolicyOrchestrator.approve_hitl_and_execute`. |
 
 ### Remaining Roadmap Stages
-1. **Solana Stage 11 (`solana_rail/` + `merchant/` + `payment/`):** Native 2-of-3 SPL Multisig Escrow (`Guard + Merchant + Child`) + 9/9 Red-Team suite.
+All core & Solana stages (Stages 1–11) implemented and verified.
 
 ---
 
@@ -65,7 +65,7 @@
 
 Run from `D:\PycharmProject\DuckTape` with `(.venv)` activated:
 
-### Run Full Test Suite (`30/30` passing — Unit Contracts + Red-Team + Microservices + Stage 5 + Solana Stages 9–10)
+### Run Full Test Suite (`33/33` passing — Unit Contracts + `9/9` Red-Team + Microservices + Stage 5 + Solana Stages 9–11)
 ```powershell
 python -m pytest merchant/tests guard/tests payment/tests tests -v
 ```

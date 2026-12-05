@@ -187,6 +187,23 @@ class SolanaDevnetRPCClient:
             "delegated_ui_amount": round(raw_del / (10**decimals), decimals),
         }
 
+    async def get_multisig_info(self, multisig_pubkey: Pubkey | str) -> dict[str, Any]:
+        res = await self.rpc_call(
+            "getAccountInfo",
+            [str(multisig_pubkey), {"encoding": "jsonParsed", "commitment": self.commitment}],
+        )
+        val = (res or {}).get("value")
+        if not val:
+            return {"exists": False, "is_initialized": False, "m": 0, "n": 0, "signers": []}
+        info = (((val.get("data") or {}).get("parsed") or {}).get("info")) or {}
+        return {
+            "exists": True,
+            "is_initialized": bool(info.get("isInitialized")),
+            "m": int(info.get("numRequiredSigners") or 0),
+            "n": int(info.get("numValidSigners") or 0),
+            "signers": list(info.get("signers") or []),
+        }
+
     async def get_transaction(self, sig: str) -> dict[str, Any] | None:
         return await self.rpc_call(
             "getTransaction",

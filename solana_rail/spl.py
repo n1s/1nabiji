@@ -77,6 +77,21 @@ def spl_initialize_mint2(
     )
 
 
+def spl_initialize_multisig2(
+    multisig: Pubkey,
+    signers: list[Pubkey],
+    m: int = 2,
+) -> Instruction:
+    """TokenInstruction::InitializeMultisig2 = 19 + u8 m (threshold)."""
+    if not (1 <= m <= len(signers) <= 11):
+        raise ValueError(f"Invalid multisig threshold m={m} for n={len(signers)} signers")
+    data = bytes([19, m])
+    accounts = [AccountMeta(pubkey=multisig, is_signer=False, is_writable=True)]
+    for s in signers:
+        accounts.append(AccountMeta(pubkey=s, is_signer=False, is_writable=False))
+    return Instruction(program_id=TOKEN_PROGRAM_ID, data=data, accounts=accounts)
+
+
 def create_associated_token_account_idempotent(
     payer: Pubkey,
     owner: Pubkey,

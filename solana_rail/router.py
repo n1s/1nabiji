@@ -19,6 +19,21 @@ class ApproveDelegateRequest(BaseModel):
     amount_usdc: float = Field(default=15.0, gt=0, le=10000)
 
 
+class MultisigReleaseRequest(BaseModel):
+    order_id: str = Field(..., min_length=1)
+    amount_usdc: float = Field(..., gt=0, le=10000)
+    signer_roles: list[str] | None = None
+    latest_audit_hash: str = "genesis"
+
+
+class MultisigDisputeRefundRequest(BaseModel):
+    order_id: str = Field(..., min_length=1)
+    refund_id: str = Field(default="dispute_1")
+    amount_usdc: float = Field(..., gt=0, le=10000)
+    signer_roles: list[str] | None = None
+    latest_audit_hash: str = "genesis"
+
+
 @router.get("/health")
 async def solana_health() -> dict[str, Any]:
     return await service.health()
@@ -58,4 +73,40 @@ async def revoke_delegate() -> dict[str, Any]:
 @router.get("/escrow/target")
 async def escrow_target() -> dict[str, str | None]:
     return service.delegate_view().get_escrow_target()
+
+
+@router.post("/escrow/multisig/init")
+async def init_multisig_escrow() -> dict[str, Any]:
+    try:
+        return await service.init_multisig_escrow()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/escrow/release")
+async def release_multisig_escrow(req: MultisigReleaseRequest) -> dict[str, Any]:
+    try:
+        return await service.execute_multisig_release(
+            amount_usdc=req.amount_usdc,
+            order_id=req.order_id,
+            latest_audit_hash=req.latest_audit_hash,
+            signer_roles=req.signer_roles,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/escrow/dispute-refund")
+async def dispute_refund_multisig_escrow(req: MultisigDisputeRefundRequest) -> dict[str, Any]:
+    try:
+        return await service.execute_escrow_refund(
+            amount_usdc=req.amount_usdc,
+            order_id=req.order_id,
+            refund_id=req.refund_id,
+            latest_audit_hash=req.latest_audit_hash,
+            signer_roles=req.signer_roles,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 

@@ -221,7 +221,7 @@ def test_x402_v2_checkout_402_challenge_200_settle_refund_and_freeze(tmp_path: P
                 "pay_id": pay["pay_id"],
                 "requested_refund_gel": 2.60,
                 "defect_reason": "Damaged milk carton",
-                "photo_sha256": "a" * 64,
+                "photo_sha256": uuid.uuid4().hex + uuid.uuid4().hex,
                 "execute_refund": True,
             },
         )
