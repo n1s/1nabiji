@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.13.4",
+  "checkpoint_id": "01M9336WM6GKZKAPQJ0KP4MD4P",
+  "session_id": "01a245e0-7f84-70d1-ae79-619eaca904cb",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T12:35:06.818930588Z",
+  "branch": "master",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "README.md"
+  ],
+  "agent": "Pi",
+  "model": "deepseek-v4.1-flash",
+  "turn_id": "d3ae0e0e5fd8",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 15029,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 78720,
+    "output_tokens": 1998,
+    "api_call_count": 7
+  },
+  "session_token_usage": {
+    "input_tokens": 15029,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 78720,
+    "output_tokens": 1998,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
