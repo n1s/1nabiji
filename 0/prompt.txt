@@ -1,0 +1,1 @@
+PRD commit too add git ignore and add typical stuff like ENV vars files etc
