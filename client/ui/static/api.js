@@ -50,6 +50,11 @@ export const api = {
 
 export const getMandate = (id) => api.get(`/guard/mandates/${id}`);
 
+export const listMandates = (limit = 20) => api.get(`/guard/mandates?limit=${limit}`);
+
+export const patchMandate = (mandateId, patch) =>
+  request("PATCH", `/guard/mandates/${mandateId}`, patch);
+
 export const createMandate = (patch) =>
   api.post("/guard/mandates", {
     principal: patch.principal || "family",

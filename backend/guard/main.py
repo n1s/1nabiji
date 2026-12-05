@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from guard.config import settings
 from guard.firewall import GuardFirewall
 from guard.models import (
+    UpdateMandateRequest,
     AP2Mandate,
     CreateMandateRequest,
     FXQuote,
@@ -113,6 +114,22 @@ async def get_fx(ttl_sec: int = Query(default=300, ge=30, le=3600)) -> FXQuote:
 @app.post("/guard/mandates", response_model=AP2Mandate)
 async def create_mandate(req: CreateMandateRequest) -> AP2Mandate:
     return firewall.create_mandate(req)
+
+
+@app.get("/guard/mandates", response_model=list[AP2Mandate])
+async def list_mandates(limit: int = Query(default=50, ge=1, le=500)) -> list[AP2Mandate]:
+    """Newest first. The dashboard uses this to recover the active mandate when
+    the browser has no id cached (cleared storage, new device)."""
+    return firewall.list_mandates(limit=limit)
+
+
+@app.patch("/guard/mandates/{mandate_id}", response_model=AP2Mandate)
+async def update_mandate(mandate_id: str, req: UpdateMandateRequest) -> AP2Mandate:
+    """Patch limits/categories/merchants in place and re-sign."""
+    try:
+        return firewall.update_mandate(mandate_id, req)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/guard/mandates/{mandate_id}", response_model=AP2Mandate)

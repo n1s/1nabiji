@@ -261,6 +261,16 @@ class GuardDatabase:
             )
             conn.commit()
 
+    def list_mandates(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Newest first — lets a client recover the active mandate without
+        keeping the id in browser storage."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM mandates ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [json.loads(r["payload_json"]) for r in rows]
+
     def get_mandate(self, mandate_id: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(

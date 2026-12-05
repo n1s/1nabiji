@@ -124,7 +124,8 @@
 <script type="module">
 import {
   api, createMandate, decideHitl, esc, gel, formatTime,
-  getMandateId, listAudit, listCards, listHitl, setMandateId,
+  getMandateId, listAudit, listCards, listHitl, listMandates,
+  patchMandate, setMandateId,
 } from "/static/api.js";
 
 const el = (id) => document.getElementById(id);
@@ -163,6 +164,16 @@ async function loadMandate() {
     const res = await api.get(`/guard/mandates/${id}`);
     if (res.ok && res.data) { mandate = res.data; render(); return; }
   }
+  // No usable id cached (cleared storage, new device): adopt the newest mandate
+  // from the server instead of creating another one with defaults.
+  const listed = await listMandates(1);
+  const newest = Array.isArray(listed.data) ? listed.data[0] : null;
+  if (newest && newest.mandate_id) {
+    setMandateId(newest.mandate_id);
+    mandate = newest;
+    render();
+    return;
+  }
   // No mandate yet: create a default one so the panel is usable immediately.
   const created = await createMandate({});
   if (created.ok && created.data && created.data.mandate_id) {
@@ -200,13 +211,26 @@ function render() {
 }
 
 async function save(patch, note = "Updated") {
-  const merged = { ...mandate, ...patch };
-  const res = await createMandate(merged);
+  // Edit the existing mandate. Creating a new one per click left dozens of
+  // orphaned mandates and an audit trail that could not answer "what is the
+  // limit now".
+  if (mandate && mandate.mandate_id) {
+    const res = await patchMandate(mandate.mandate_id, patch);
+    if (res.ok && res.data) {
+      mandate = res.data;
+      render();
+      el("limitsNote").textContent = `${note} · ${new Date().toLocaleTimeString()}`;
+      toast(note);
+      return;
+    }
+    toast("Could not save: " + (res.error?.detail || res.status));
+    return;
+  }
+  const res = await createMandate({ ...mandate, ...patch });
   if (res.ok && res.data && res.data.mandate_id) {
     mandate = res.data;
     setMandateId(res.data.mandate_id);
     render();
-    el("limitsNote").textContent = `${note} · ${new Date().toLocaleTimeString()}`;
     toast(note);
   } else {
     toast("Could not save: " + (res.error?.detail || res.status));

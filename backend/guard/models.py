@@ -63,6 +63,30 @@ class CreateMandateRequest(BaseModel):
     ttl_hours: int = Field(default=24, ge=1, le=720)
 
 
+class UpdateMandateRequest(BaseModel):
+    """Partial update of an existing mandate. Omitted fields are preserved.
+
+    Every field is optional on purpose: the family dashboard sends one changed
+    value at a time (a stepper click), and an update must not silently reset the
+    other limits to defaults.
+    """
+
+    principal: str | None = None
+    beneficiary: str | None = None
+    payment_rail: Literal["tbc_sandbox_gel", "solana_x402_escrow"] | None = None
+    merchants_allowed: list[str] | None = None
+    categories_allowed: list[str] | None = None
+    categories_blocked: list[str] | None = None
+    daily_limit_gel: float | None = Field(default=None, gt=0)
+    per_order_auto_limit_gel: float | None = Field(default=None, gt=0)
+    auto_refund_limit_gel: float | None = Field(default=None, gt=0)
+    max_orders_per_day: int | None = Field(default=None, ge=1, le=20)
+    require_voice_readback_confirm: bool | None = None
+    fx_quote_ttl_sec: int | None = Field(default=None, ge=30, le=3600)
+    delivery_address: str | None = None
+    ttl_hours: int | None = Field(default=None, ge=1, le=720)
+
+
 class VoiceIntentSignRequest(BaseModel):
     cart_id: str
     cart_hash: str

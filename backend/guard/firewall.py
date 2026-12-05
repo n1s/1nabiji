@@ -21,6 +21,7 @@ from guard.fx_feed import NBGFeedService
 from guard.llm_guard import GuardLLMInspector
 from guard.merchant_client import MerchantVerificationClient
 from guard.models import (
+    UpdateMandateRequest,
     AP2Mandate,
     CreateMandateRequest,
     GuardLLMInspectRequest,
@@ -155,6 +156,54 @@ class GuardFirewall:
                 "auto_refund_limit_gel": mandate.auto_refund_limit_gel,
                 "payment_rail": mandate.payment_rail,
             },
+        )
+        return mandate
+
+    def list_mandates(self, limit: int = 50) -> list[AP2Mandate]:
+        return [AP2Mandate(**p) for p in self.db.list_mandates(limit=limit)]
+
+    def update_mandate(self, mandate_id: str, req: "UpdateMandateRequest") -> AP2Mandate:
+        """Patch an existing mandate in place, re-signing it.
+
+        Editing (not re-creating) matters: every POST /guard/mandates produces a
+        new mandate id and a new audit event, so a limits screen that always
+        created would leave the family with dozens of orphaned mandates and an
+        audit trail that cannot answer "what is the limit now".
+        """
+        existing = self.get_mandate(mandate_id)
+        if not existing:
+            raise KeyError(f"Mandate '{mandate_id}' not found")
+
+        payload = existing.model_dump()
+        changes: dict[str, Any] = {}
+        for field, value in req.model_dump(exclude_none=True).items():
+            if field == "ttl_hours":
+                continue
+            if payload.get(field) != value:
+                changes[field] = value
+                payload[field] = value
+
+        if "ttl_hours" in req.model_dump(exclude_none=True):
+            payload["expires"] = (
+                datetime.fromisoformat(payload["created_at"])
+                + timedelta(hours=int(req.ttl_hours))
+            ).isoformat()
+            changes["expires"] = payload["expires"]
+
+        if not changes:
+            return existing
+
+        # Re-sign: the signature covers the payload, so an edited mandate with
+        # the old signature would fail verification and block every payment.
+        unsigned = {k: v for k, v in payload.items() if k != "signature"}
+        payload["signature"] = sign_payload_ed25519(self.principal_priv, unsigned)
+        mandate = AP2Mandate(**payload)
+        self.db.save_mandate(mandate_id, mandate.model_dump())
+        self.db.append_audit(
+            actor=mandate.principal,
+            action="mandate_updated",
+            decision="SIGNED",
+            details={"mandate_id": mandate_id, "changes": changes},
         )
         return mandate
 
