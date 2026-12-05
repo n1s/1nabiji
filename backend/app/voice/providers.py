@@ -316,6 +316,7 @@ def select_stt_provider(preferred: str = "") -> Any | None:
         if provider and provider.configured:
             return provider
         logger.warning("voice: requested STT provider %r is not configured", want)
+        return None
     for name in _STT_ORDER:
         if providers[name].configured:
             return providers[name]
@@ -331,7 +332,10 @@ def select_tts_provider(preferred: str = "") -> Any | None:
         provider = providers.get(want)
         if provider and provider.configured:
             return provider
+        # An explicit request that cannot be honoured must fail loudly: silently
+        # substituting another engine makes a misconfiguration look like success.
         logger.warning("voice: requested TTS provider %r is not configured", want)
+        return None
     for name in _TTS_ORDER:
         if providers[name].configured:
             return providers[name]

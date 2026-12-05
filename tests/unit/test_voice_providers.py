@@ -71,9 +71,11 @@ def test_env_override_beats_default_order(monkeypatch) -> None:
     assert select_stt_provider().name == "elevenlabs"
 
 
-def test_unknown_provider_falls_back_to_auto(monkeypatch) -> None:
+def test_unknown_provider_fails_loudly(monkeypatch) -> None:
+    """An explicit provider that does not exist must not silently become another
+    engine — that turns a misconfiguration into a confusing success."""
     monkeypatch.setenv("OPENAI_API_KEY", "gsk_live_key")
-    assert select_stt_provider("does-not-exist").name == "groq_whisper"
+    assert select_stt_provider("does-not-exist") is None
 
 
 def test_placeholder_keys_are_not_configured(monkeypatch) -> None:
