@@ -151,7 +151,7 @@ Injected product text in the demo is planted by us for testing.
 | Payments | **Sandbox only**, no real money or card data |
 | Mandates and AP2-style protocol | Emulated |
 | LLM agent and firewall | Real, running code |
-| Voice (STT/TTS) | **Real**: Groq Whisper STT + ElevenLabs `eleven_v4` Georgian TTS over HTTP streaming. Delivery route: browser (mic + `<audio>`), not phone |
+| Voice (STT/TTS) | **Real and working**: Groq Whisper STT + ElevenLabs `eleven_v4` Georgian TTS over HTTP streaming, with Edge Neural (`ka-GE-EkaNeural`) as a keyless fallback — verified live: `/api/voice/tts/stream` returns real MP3. Delivery route: browser (mic + `<audio>`), not phone |
 | Delivery, refund settlement | Simulated |
 
 ## 8. How AI is used
@@ -183,8 +183,10 @@ OpenAI-compatible endpoint (Groq by default), switchable to a local Qwen3 with
 - **Store interface**: MCP JSON-RPC 2.0 (`POST /mcp`) + UCP + x402 V2
 - **Payments**: live Flitt GEL sandbox (merchant `1549901`) + TBC OAuth sandbox;
   Solana Devnet USDC rail with SPL Approve / Emergency Freeze
-- **Voice**: Groq Whisper (STT) + ElevenLabs `eleven_v4` (Georgian TTS),
-  switchable per request via `VOICE_STT_PROVIDER` / `VOICE_TTS_PROVIDER`
+- **Voice**: Groq Whisper (STT) + ElevenLabs `eleven_v4` (Georgian TTS) with a
+  keyless Edge Neural TTS fallback (`ka-GE-EkaNeural`) that takes over when
+  ElevenLabs is unconfigured or rate-gated; switchable per request via
+  `VOICE_STT_PROVIDER` / `VOICE_TTS_PROVIDER`
 - **Frontend**: plain HTML + ES modules, no build step, no framework
 - **Access control**: password login (`FRONT_PASS`) + per-IP rate limit
 - **Deploy**: Caddy + systemd on a 2 vCPU / 951 MB VPS
