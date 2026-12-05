@@ -33,6 +33,13 @@ class QuarantineBatchResult(BaseModel):
     model: str = "deterministic-quarantine"
 
 
+class AgentLLMConfigRequest(BaseModel):
+    profile: Literal["cloud", "gemini", "openai", "local_qwen3"] | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+
+
 class AgentChatRequest(BaseModel):
     session_id: str = "default_senior"
     message: str = Field(..., min_length=1, max_length=2000)
@@ -76,6 +83,8 @@ class AgentChatResponse(BaseModel):
     language: str = "ka"
     reply_ka: str
     reply_en: str
+    price_comparison_ka: str = ""
+    price_comparison_en: str = ""
     mandate_id: str | None = None
     basket: BasketSummary | None = None
     awaiting_confirmation: bool = False
@@ -89,6 +98,7 @@ class AgentChatResponse(BaseModel):
     quarantine_flagged_count: int = 0
     quarantine_events: list[dict[str, Any]] = Field(default_factory=list)
     tool_trace: list[dict[str, Any]] = Field(default_factory=list)
+    graph_nodes: list[str] = Field(default_factory=list)
     used_llm: bool = False
     model: str = "deterministic-planner"
 
@@ -100,7 +110,7 @@ class VisionDefectRequest(BaseModel):
     item_id: str | None = None
     item_price_gel: float | None = None
     requested_refund_gel: float = Field(..., gt=0)
-    image_base64: str = Field(..., min_length=8)
+    image_base64: str = ""
     image_mime: str = "image/png"
     user_note: str = ""
     execute_refund: bool = True
@@ -119,6 +129,7 @@ class VisionDefectVerdict(BaseModel):
     used_llm: bool = False
     model: str = "deterministic-vision"
     photo_sha256: str = ""
+    proof_of_delivery: dict[str, Any] | None = None
 
 
 class VisionRefundResponse(BaseModel):

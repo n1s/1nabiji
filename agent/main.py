@@ -8,10 +8,11 @@ import uvicorn
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from agent.config import settings
+from agent.config import resolve_llm_profile, settings
 from agent.models import (
     AgentChatRequest,
     AgentChatResponse,
+    AgentLLMConfigRequest,
     TranscribeResponse,
     VisionDefectRequest,
     VisionRefundResponse,
@@ -32,17 +33,62 @@ speech_client = GroqSpeechClient()
 router = APIRouter(tags=["agent"])
 
 
+async def _fetch_order_proof_of_delivery(order_id: str) -> dict[str, Any] | None:
+    if not order_id:
+        return None
+    try:
+        order_data = await planner.clients.get_order_status(order_id)
+        pod = order_data.get("proof_of_delivery")
+        return pod if isinstance(pod, dict) else None
+    except Exception:
+        return None
+
+
 @router.get("/agent/health")
 async def agent_health() -> dict[str, Any]:
     return {
         "ok": True,
         "service": "agent_stage5",
+        "llm_profile": planner.llm_profile,
         "llm_configured": planner.has_valid_key,
         "llm_model": planner.model,
+        "llm_base_url": planner.base_url or "https://api.openai.com/v1",
         "vision_model": vision_inspector.model,
         "stt_model": speech_client.model,
+        "langgraph_enabled": True,
+        "mcp_transport": "POST /mcp (JSON-RPC 2.0)",
         "merchant_base_url": planner.clients.merchant_base_url,
         "policy_base_url": planner.clients.policy_base_url,
+    }
+
+
+@router.post("/agent/llm/config")
+async def agent_configure_llm(req: AgentLLMConfigRequest) -> dict[str, Any]:
+    """1-line runtime switch between 'cloud' (Groq/Gemini/OpenAI) and 'local_qwen3' (Qwen3 27B)."""
+    resolved = resolve_llm_profile(
+        req.profile or planner.llm_profile,
+        api_key=req.api_key,
+        base_url=req.base_url,
+        model=req.model,
+    )
+    planner.configure_llm(
+        llm_profile=resolved["llm_profile"],
+        api_key=resolved["openai_api_key"],
+        base_url=resolved["openai_base_url"],
+        model=resolved["llm_model"],
+    )
+    vision_inspector.configure_llm(
+        api_key=resolved["openai_api_key"],
+        base_url=resolved["openai_base_url"],
+        model=resolved["vision_model"],
+    )
+    return {
+        "ok": True,
+        "llm_profile": planner.llm_profile,
+        "llm_model": planner.model,
+        "vision_model": vision_inspector.model,
+        "base_url": planner.base_url,
+        "llm_configured": planner.has_valid_key,
     }
 
 
@@ -90,23 +136,27 @@ async def agent_transcribe(
 
 @router.post("/agent/vision/inspect")
 async def agent_vision_inspect(req: VisionDefectRequest) -> dict[str, Any]:
+    pod = await _fetch_order_proof_of_delivery(req.order_id)
     verdict = await vision_inspector.inspect_defect(
         image_base64=req.image_base64,
         image_mime=req.image_mime,
         requested_refund_gel=req.requested_refund_gel,
         user_note=req.user_note,
+        proof_of_delivery=pod,
     )
     return verdict.model_dump()
 
 
 @router.post("/agent/refund", response_model=VisionRefundResponse)
 async def agent_vision_refund(req: VisionDefectRequest) -> VisionRefundResponse:
-    """Analyze defect photo via Vision LLM, then route through Policy/Guard (never Payment directly)."""
+    """Inspect uploaded or courier proof-of-delivery photo via Vision LLM, then route through Policy/Guard."""
+    pod = await _fetch_order_proof_of_delivery(req.order_id)
     verdict = await vision_inspector.inspect_defect(
         image_base64=req.image_base64,
         image_mime=req.image_mime,
         requested_refund_gel=req.requested_refund_gel,
         user_note=req.user_note,
+        proof_of_delivery=pod,
     )
     policy_res = await planner.clients.evaluate_and_execute_refund(
         {
@@ -137,7 +187,7 @@ async def agent_vision_refund(req: VisionDefectRequest) -> VisionRefundResponse:
 
 
 app = FastAPI(
-    title="ZariCart Stage 5 Shopping Agent (Dual-LLM Quarantine + Vision + Whisper STT)",
+    title="ZariCart Stage 5 Shopping Agent (Dual-LLM Quarantine in LangGraph + Vision + Whisper STT)",
     version="1.0.0",
 )
 app.add_middleware(

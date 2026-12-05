@@ -244,10 +244,12 @@ class AgentSessionState:
     pending_basket: BasketSummary | None = None
     last_transcript: str = ""
     last_order_id: str | None = None
+    last_price_comparison_ka: str = ""
+    last_price_comparison_en: str = ""
 
 
 class ShoppingPlannerAgent:
-    """Stage 5 Georgian Shopping Agent with Dual-LLM Quarantine & zero direct payment access."""
+    """Stage 5 Georgian Shopping Agent with Dual-LLM Quarantine in LangGraph & zero direct payment access."""
 
     def __init__(
         self,
@@ -257,17 +259,20 @@ class ShoppingPlannerAgent:
         api_key: str | None = None,
         base_url: str | None = None,
         model: str | None = None,
+        llm_profile: str | None = None,
         use_llm: bool = True,
     ) -> None:
         self.clients = clients or AgentStoreAndPolicyClient()
         self.quarantine = quarantine or QuarantineExtractor(
             api_key=api_key, base_url=base_url, model=model, use_llm=use_llm
         )
+        self.llm_profile = (llm_profile or settings.llm_profile).strip().lower()
         self.api_key = (api_key if api_key is not None else settings.openai_api_key).strip()
         self.base_url = (base_url if base_url is not None else settings.openai_base_url).strip()
         self.model = (model if model is not None else settings.llm_model).strip() or "qwen/qwen3.8-27b"
         self.use_llm = use_llm
         self.sessions: dict[str, AgentSessionState] = {}
+        self._graph = None
 
     @property
     def has_valid_key(self) -> bool:
@@ -275,6 +280,36 @@ class ShoppingPlannerAgent:
             return False
         low = self.api_key.lower()
         return not any(b in low for b in ("placeholder", "changeme", "your_key", "your-api-key"))
+
+    def configure_llm(
+        self,
+        *,
+        llm_profile: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+        use_llm: bool | None = None,
+    ) -> None:
+        if llm_profile is not None:
+            self.llm_profile = llm_profile.strip().lower()
+        if api_key is not None:
+            self.api_key = api_key.strip()
+        if base_url is not None:
+            self.base_url = base_url.strip()
+        if model is not None:
+            self.model = model.strip() or self.model
+        if use_llm is not None:
+            self.use_llm = use_llm
+        self.quarantine.configure_llm(
+            api_key=api_key, base_url=base_url, model=model, use_llm=use_llm
+        )
+
+    def _get_graph(self):
+        if self._graph is None:
+            from agent.graph import build_dual_llm_graph
+
+            self._graph = build_dual_llm_graph(self)
+        return self._graph
 
     def _build_client(self) -> AsyncOpenAI:
         kw: dict[str, Any] = {
@@ -516,6 +551,8 @@ class ShoppingPlannerAgent:
                 "recommended_merchant_id": cmp_res.get("recommended_merchant_id"),
                 "recommended_venue_slug": cmp_res.get("recommended_venue_slug"),
                 "savings_vs_next_gel": cmp_res.get("savings_vs_next_gel"),
+                "summary_ka": cmp_res.get("summary_ka") or "",
+                "summary_en": cmp_res.get("summary_en") or "",
                 "stores": sanitized_stores,
             }
 
@@ -813,123 +850,17 @@ class ShoppingPlannerAgent:
 
     async def chat(self, req: AgentChatRequest) -> AgentChatResponse:
         st = self._get_session(req.session_id, req)
-        lang = _detect_lang(req.message, req.language)
-
-        # If offline/no key OR confirmation shortcut, deterministic planner is instant & exact
-        if not self.has_valid_key or _is_confirmation(req.message):
-            return await self._deterministic_turn(req, st)
-
-        # Dual-LLM Tool-Calling Planner path (never sees raw descriptions; only Quarantine output)
-        tool_trace: list[dict[str, Any]] = []
-        quarantine_events: list[dict[str, Any]] = []
-        st.last_transcript = req.message
-        last_policy_res: dict[str, Any] | None = None
-
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
-            *st.history[-6:],
+        graph = self._get_graph()
+        out_state = await graph.ainvoke(
             {
-                "role": "user",
-                "content": (
-                    f"User message ({lang}): {req.message}\n"
-                    f"Delivery address: {st.delivery_address}\n"
-                    f"confirm_intent={req.confirm_intent}"
-                ),
-            },
-        ]
-
-        try:
-            async with self._build_client() as client:
-                for _step in range(4):
-                    resp = await client.chat.completions.create(
-                        model=self.model,
-                        temperature=0.0,
-                        tools=PLANNER_TOOLS,
-                        tool_choice="auto",
-                        messages=messages,
-                    )
-                    msg = resp.choices[0].message
-                    t_calls = getattr(msg, "tool_calls", None) or []
-                    if not t_calls:
-                        final_text = (msg.content or "").strip()
-                        st.history.append({"role": "user", "content": req.message})
-                        st.history.append({"role": "assistant", "content": final_text})
-
-                        # If LLM didn't build a cart on a grocery query, let deterministic helper ensure cart
-                        if not st.pending_basket and not last_policy_res and not tool_trace:
-                            return await self._deterministic_turn(req, st)
-
-                        meta: dict[str, Any] = {}
-                        reply_ka = final_text
-                        reply_en = final_text
-                        if last_policy_res and st.pending_basket:
-                            reply_ka, reply_en, meta = self._format_policy_outcome(
-                                last_policy_res, st.pending_basket
-                            )
-                        elif st.pending_basket:
-                            reply_ka, reply_en = self._format_readback(st.pending_basket)
-
-                        return AgentChatResponse(
-                            session_id=st.session_id,
-                            language=lang,
-                            reply_ka=reply_ka,
-                            reply_en=reply_en,
-                            mandate_id=st.mandate_id,
-                            basket=st.pending_basket,
-                            awaiting_confirmation=bool(st.pending_basket and not last_policy_res),
-                            policy_decision=meta.get("decision"),
-                            reason=meta.get("reason"),
-                            hitl_request_id=meta.get("hitl_request_id"),
-                            pay_id=meta.get("pay_id"),
-                            order_id=meta.get("order_id"),
-                            payment_status=meta.get("payment_status"),
-                            checkout_url=meta.get("checkout_url"),
-                            quarantine_flagged_count=len(quarantine_events),
-                            quarantine_events=quarantine_events,
-                            tool_trace=tool_trace,
-                            used_llm=True,
-                            model=self.model,
-                        )
-
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": msg.content or "",
-                            "tool_calls": [
-                                {
-                                    "id": tc.id,
-                                    "type": "function",
-                                    "function": {
-                                        "name": tc.function.name,
-                                        "arguments": tc.function.arguments,
-                                    },
-                                }
-                                for tc in t_calls
-                            ],
-                        }
-                    )
-                    for tc in t_calls:
-                        t_name = tc.function.name
-                        try:
-                            t_args = json.loads(tc.function.arguments or "{}")
-                        except json.JSONDecodeError:
-                            t_args = {}
-                        # Prevent LLM from submitting payment if parent hasn't confirmed yet
-                        if t_name == "submit_payment_intent" and not req.confirm_intent and not _is_confirmation(req.message):
-                            t_out = {"blocked": "Must read back basket and get parent confirmation first."}
-                        else:
-                            t_out = await self._run_tool(t_name, t_args, st, req, quarantine_events)
-                            if t_name == "submit_payment_intent":
-                                last_policy_res = t_out
-                        tool_trace.append({"tool": t_name, "args": t_args})
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.id,
-                                "content": json.dumps(t_out, ensure_ascii=False),
-                            }
-                        )
-        except Exception as exc:
-            logger.warning("Planner LLM failed (%s); falling back to deterministic planner", exc)
-
+                "req": req,
+                "st": st,
+                "graph_nodes": [],
+                "quarantine_events": [],
+                "tool_trace": [],
+            }
+        )
+        resp = out_state.get("response")
+        if resp is not None:
+            return resp
         return await self._deterministic_turn(req, st)

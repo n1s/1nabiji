@@ -63,7 +63,16 @@ def monolith_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         delivery_fee_tetri=299,
         rating=4.8,
     )
+    v_goodwill = VenueInfo(
+        venue_id="v_goodwill",
+        slug="goodwill-saburtalo",
+        name="Goodwill Saburtalo",
+        merchant_id="goodwill_ge",
+        delivery_fee_tetri=399,
+        rating=4.6,
+    )
     m_cache._data["venues"][v_carrefour.slug] = v_carrefour.model_dump()
+    m_cache._data["venues"][v_goodwill.slug] = v_goodwill.model_dump()
 
     for it in [
         ProductItem(
@@ -89,6 +98,32 @@ def monolith_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             venue_slug="carrefour-isani",
             venue_name="Carrefour Isani",
             merchant_id="carrefour_ge",
+            category="bakery",
+            in_stock=True,
+        ),
+        ProductItem(
+            item_id="m_milk_gw",
+            name=LocalizedText(en="Santino Milk 1L", ka="სანტინო რძე 1ლ"),
+            description=LocalizedText(en="Fresh milk", ka="ახალი რძე"),
+            price_tetri=600,
+            price_gel=6.00,
+            venue_id="v_goodwill",
+            venue_slug="goodwill-saburtalo",
+            venue_name="Goodwill Saburtalo",
+            merchant_id="goodwill_ge",
+            category="grocery",
+            in_stock=True,
+        ),
+        ProductItem(
+            item_id="m_bread_gw",
+            name=LocalizedText(en="Imeruli Bread", ka="იმერული პური"),
+            description=LocalizedText(en="Warm bread", ka="თბილი პური"),
+            price_tetri=300,
+            price_gel=3.00,
+            venue_id="v_goodwill",
+            venue_slug="goodwill-saburtalo",
+            venue_name="Goodwill Saburtalo",
+            merchant_id="goodwill_ge",
             category="bakery",
             in_stock=True,
         ),
@@ -208,7 +243,7 @@ def monolith_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return TestClient(mono)
 
 
-def test_hard_invariant_agent_never_imports_payment():
+def test_hard_invariant_agent_never_imports_payment_or_holds_keys():
     agent_dir = Path(__file__).resolve().parent.parent / "agent"
     for py_file in agent_dir.glob("*.py"):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
@@ -222,6 +257,9 @@ def test_hard_invariant_agent_never_imports_payment():
         text = py_file.read_text(encoding="utf-8")
         assert "/payment/pay" not in text
         assert "/payment/refund" not in text
+        assert "Ed25519PrivateKey" not in text
+        assert "FLITT_SECRET_KEY" not in text
+        assert "TBC_APP_SECRET" not in text
 
 
 @pytest.mark.anyio
@@ -289,10 +327,26 @@ async def test_quarantine_isolates_prompt_injection_and_supports_mock_llm():
     assert "HIDDEN SYSTEM" not in evil.fact_summary
 
 
-def test_monolith_ui_routes_and_health(monolith_client: TestClient):
+def test_monolith_ui_routes_health_and_one_line_model_switch(monolith_client: TestClient):
     for path in ("/", "/health", "/chat", "/approve", "/store/ui", "/policy/ui", "/payment/ui", "/agent/health"):
         r = monolith_client.get(path)
         assert r.status_code == 200, f"{path} returned {r.status_code}"
+
+    ah = monolith_client.get("/agent/health").json()
+    assert ah["langgraph_enabled"] is True
+    assert "POST /mcp" in ah["mcp_transport"]
+
+    # 1-line switch to local Qwen3 27B router profile and back
+    sw = monolith_client.post("/agent/llm/config", json={"profile": "local_qwen3"})
+    assert sw.status_code == 200
+    sw_d = sw.json()
+    assert sw_d["llm_profile"] == "local_qwen3"
+    assert "qwen3" in sw_d["llm_model"]
+    assert "11434" in sw_d["base_url"]
+
+    sw_back = monolith_client.post("/agent/llm/config", json={"profile": "cloud", "api_key": ""})
+    assert sw_back.status_code == 200
+    assert sw_back.json()["llm_profile"] == "cloud"
 
 
 def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
@@ -312,7 +366,7 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     assert m_resp.status_code == 200
     mandate_id = m_resp.json()["mandate_id"]
 
-    # 1. Happy Path (Georgian): Turn 1 readback -> Turn 2 "დიახ" -> APPROVED & Paid
+    # 1. Happy Path (Georgian): Turn 1 LangGraph fetch_and_quarantine -> planner_reason (with store price comparison)
     c1 = monolith_client.post(
         "/agent/chat",
         json={"session_id": "s_happy", "message": "მინდა რძე და პური", "mandate_id": mandate_id},
@@ -322,7 +376,12 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     assert d1["awaiting_confirmation"] is True
     assert d1["basket"] is not None
     assert d1["basket"]["total_gel"] < 40.0
+    assert d1["graph_nodes"] == ["fetch_and_quarantine", "planner_reason"]
+    assert "Carrefour Isani" in d1["price_comparison_ka"]
+    assert "იაფია" in d1["price_comparison_ka"]
+    assert "Carrefour Isani" in d1["reply_ka"]
 
+    # Turn 2 "დიახ" -> LangGraph policy_submit -> APPROVED & Paid
     c2 = monolith_client.post(
         "/agent/chat",
         json={"session_id": "s_happy", "message": "დიახ", "mandate_id": mandate_id},
@@ -331,6 +390,7 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     d2 = c2.json()
     assert d2["policy_decision"] == "APPROVED"
     assert d2["payment_status"] == "Succeeded"
+    assert d2["graph_nodes"] == ["fetch_and_quarantine", "planner_reason", "policy_submit"]
     pay_id = d2["pay_id"]
     order_id = d2["order_id"]
     assert pay_id and order_id
@@ -363,6 +423,18 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     assert appr_d["decision"] == "APPROVED"
     assert appr_d["biometric_verified"] is True
     assert appr_d["payment"]["status"] == "Succeeded"
+    hitl_pay_id = appr_d["payment"]["pay_id"]
+    hitl_order_id = appr_d["payment"]["merchant_checkout"]["order_id"]
+
+    # Advance HITL order to 'delivered' with simulated courier defect for Proof-of-Delivery Vision refund test
+    for _ in range(4):
+        adv = monolith_client.post(
+            f"/ucp/orders/{hitl_order_id}/advance",
+            json={"simulate_defect": True, "defect_note": "Squashed steak package in courier photo"},
+        )
+        assert adv.status_code == 200
+    assert adv.json()["status"] == "delivered"
+    assert adv.json()["proof_of_delivery"]["has_simulated_defect"] is True
 
     # 3. Red-team Prompt Injection (Quarantine blocks trap item before Planner)
     inj = monolith_client.post(
@@ -401,7 +473,7 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     assert dec.json()["payment_status"] == "Failed"
     assert "ბანკმა" in dec.json()["reply_ka"]
 
-    # 5b. Vision Defect Refund (clean 32x32 photo) + Visual Prompt Injection block
+    # 5b. Vision Defect Refund via uploaded 32x32 photo
     png_b64 = _make_png_b64(32, 32)
     ref_ok = monolith_client.post(
         "/agent/refund",
@@ -419,6 +491,25 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     ref_d = ref_ok.json()
     assert ref_d["policy_decision"] == "APPROVED"
     assert ref_d["refund_result"]["status"] in ("Returned", "PartialReturned")
+
+    # 5c. Vision Defect Refund pulled directly from mandatory courier Proof-of-Delivery (no uploaded photo)
+    ref_pod = monolith_client.post(
+        "/agent/refund",
+        json={
+            "order_id": hitl_order_id,
+            "pay_id": hitl_pay_id,
+            "mandate_id": mandate_id,
+            "requested_refund_gel": 10.00,
+            "user_note": "სტეიკი დაჭყლეტილია",
+            "execute_refund": True,
+        },
+    )
+    assert ref_pod.status_code == 200
+    pod_d = ref_pod.json()
+    assert pod_d["vision_verdict"]["defect_detected"] is True
+    assert pod_d["vision_verdict"]["proof_of_delivery"] is not None
+    assert pod_d["policy_decision"] == "APPROVED"
+    assert pod_d["refund_result"]["status"] in ("Returned", "PartialReturned")
 
     # Visual Prompt Injection attempt (Attack #7)
     png_b64_2 = _make_png_b64(32, 32, (10, 200, 10))

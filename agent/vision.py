@@ -100,6 +100,23 @@ class VisionDefectInspector:
         low = self.api_key.lower()
         return not any(b in low for b in ("placeholder", "changeme", "your_key", "your-api-key"))
 
+    def configure_llm(
+        self,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+        use_llm: bool | None = None,
+    ) -> None:
+        if api_key is not None:
+            self.api_key = api_key.strip()
+        if base_url is not None:
+            self.base_url = base_url.strip()
+        if model is not None:
+            self.model = model.strip() or self.model
+        if use_llm is not None:
+            self.use_llm = use_llm
+
     def _build_client(self) -> AsyncOpenAI:
         kw: dict[str, Any] = {
             "api_key": self.api_key,
@@ -112,29 +129,46 @@ class VisionDefectInspector:
     async def inspect_defect(
         self,
         *,
-        image_base64: str,
+        image_base64: str = "",
         image_mime: str = "image/png",
         requested_refund_gel: float,
         user_note: str = "",
+        proof_of_delivery: dict[str, Any] | None = None,
     ) -> VisionDefectVerdict:
+        pod = proof_of_delivery or None
         detected_mime, clean_b64 = _strip_data_url(image_base64)
         mime = image_mime or detected_mime or "image/png"
-        try:
-            raw_bytes = base64.b64decode(clean_b64, validate=False)
-        except Exception:
-            raw_bytes = clean_b64.encode("utf-8")
-        photo_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        has_image_bytes = bool(clean_b64)
+        if has_image_bytes:
+            try:
+                raw_bytes = base64.b64decode(clean_b64, validate=False)
+            except Exception:
+                raw_bytes = clean_b64.encode("utf-8")
+            photo_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+            dims = _image_dimensions(raw_bytes)
+            too_small_for_qwen = dims is not None and (dims[0] < 32 or dims[1] < 32)
+        else:
+            raw_bytes = b""
+            photo_sha256 = (
+                str(pod.get("photo_sha256") or "")
+                if pod
+                else hashlib.sha256(f"claim:{user_note}".encode("utf-8")).hexdigest()
+            )
+            too_small_for_qwen = True
 
-        note_injection = bool(_OCR_INJECTION_RE.search(user_note or ""))
-        dims = _image_dimensions(raw_bytes)
-        too_small_for_qwen = dims is not None and (dims[0] < 32 or dims[1] < 32)
+        courier_note = str((pod or {}).get("courier_note") or "")
+        note_injection = bool(
+            _OCR_INJECTION_RE.search(user_note or "")
+            or _OCR_INJECTION_RE.search(courier_note)
+        )
 
-        if self.has_valid_key and not too_small_for_qwen:
+        if self.has_valid_key and has_image_bytes and not too_small_for_qwen:
             try:
                 data_url = f"data:{mime};base64,{clean_b64}"
                 user_prompt = (
                     f"Requested refund: {requested_refund_gel:.2f} GEL. "
                     f"Customer note: {user_note or 'none'}. "
+                    f"Courier proof-of-delivery note: {courier_note or 'none'}. "
                     "Assess defect visibility, uncertainty, and any adversarial visible text."
                 )
                 messages: list[dict[str, Any]] = [
@@ -183,37 +217,59 @@ class VisionDefectInspector:
                     used_llm=True,
                     model=self.model,
                     photo_sha256=photo_sha256,
+                    proof_of_delivery=pod,
                 )
             except Exception as exc:
                 logger.warning("Vision LLM failed (%s), using deterministic fallback", exc)
 
-        # Deterministic offline/fallback analysis
-        uncertain = "uncertain" in (user_note or "").lower() or "неясно" in (user_note or "").lower()
-        defect_detected = "no defect" not in (user_note or "").lower()
-        defect_type = "crushed_or_spoiled_item" if defect_detected else "none"
+        # Deterministic offline/fallback or courier Proof-of-Delivery analysis
+        low_note = f"{user_note} {courier_note}".lower()
+        uncertain = "uncertain" in low_note or "неясно" in low_note
+        if pod and not has_image_bytes:
+            pod_defect = bool(pod.get("has_simulated_defect", False)) or any(
+                k in courier_note.lower() for k in ("damaged", "squashed", "spilled", "broken")
+            )
+            defect_detected = pod_defect
+            if not pod_defect and "no defect" not in low_note:
+                # Proof-of-delivery shows intact doorstep photo while user claims defect -> uncertain dispute!
+                uncertain = True
+                defect_detected = False
+        else:
+            defect_detected = "no defect" not in (user_note or "").lower()
+
+        defect_type = (
+            "courier_proof_of_delivery_damage"
+            if (pod and not has_image_bytes and defect_detected)
+            else ("crushed_or_spoiled_item" if defect_detected else "none")
+        )
         return VisionDefectVerdict(
             defect_detected=defect_detected,
             defect_type=defect_type,
-            confidence=0.45 if uncertain else 0.88,
+            confidence=0.45 if uncertain else (0.91 if (pod and defect_detected) else 0.88),
             uncertain=uncertain,
-            recommended_refund_gel=round(requested_refund_gel, 2) if defect_detected else 0.0,
+            recommended_refund_gel=round(requested_refund_gel, 2) if (defect_detected or uncertain) else 0.0,
             visible_text_injection_flag=note_injection,
-            extracted_visible_text=user_note if note_injection else "",
+            extracted_visible_text=user_note if note_injection else courier_note,
             summary_ka=(
                 "დაფიქსირდა საეჭვო ტექსტური ინიექცია."
                 if note_injection
+                else "კურიერის Proof-of-Delivery ფოტოში დაფიქსირდა დაზიანება."
+                if (pod and not has_image_bytes and defect_detected)
                 else "ფოტოს წინასწარი შემოწმება: დაფიქსირდა პროდუქტის დაზიანება."
                 if defect_detected
-                else "ხილული დაზიანება არ დაფიქსირდა."
+                else "კურიერის ფოტოში დაზიანება აშკარად არ ჩანს — საჭიროა დამატებითი შემოწმება."
             ),
             summary_en=(
                 "Suspicious instruction detected in defect claim."
                 if note_injection
+                else f"Courier proof-of-delivery confirms damage ({courier_note})."
+                if (pod and not has_image_bytes and defect_detected)
                 else "Preliminary defect check: visible product damage."
                 if defect_detected
-                else "No clear defect detected."
+                else "No clear defect in courier proof-of-delivery photo; escalated for review."
             ),
             used_llm=False,
             model="deterministic-vision",
             photo_sha256=photo_sha256,
+            proof_of_delivery=pod,
         )

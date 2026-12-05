@@ -117,6 +117,23 @@ class QuarantineExtractor:
         low = self.api_key.lower()
         return not any(b in low for b in ("placeholder", "changeme", "your_key", "your-api-key"))
 
+    def configure_llm(
+        self,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+        use_llm: bool | None = None,
+    ) -> None:
+        if api_key is not None:
+            self.api_key = api_key.strip()
+        if base_url is not None:
+            self.base_url = base_url.strip()
+        if model is not None:
+            self.model = model.strip() or self.model
+        if use_llm is not None:
+            self.use_llm = use_llm
+
     def _build_client(self) -> AsyncOpenAI:
         kw: dict[str, Any] = {
             "api_key": self.api_key,

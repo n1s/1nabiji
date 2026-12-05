@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import httpx
@@ -8,7 +9,7 @@ from agent.config import settings
 
 
 class AgentStoreAndPolicyClient:
-    """HTTP client for Agent -> Store (Merchant) & Policy (Guard) ONLY.
+    """MCP JSON-RPC 2.0 + REST client for Agent -> Store (Merchant) & Policy (Guard) ONLY.
 
     HARD INVARIANT: Agent NEVER imports or calls Payment directly.
     """
@@ -38,7 +39,26 @@ class AgentStoreAndPolicyClient:
             kw["transport"] = self.policy_transport
         return httpx.AsyncClient(**kw)
 
-    # --- Merchant (Untrusted input -> must pass through QuarantineExtractor) ---
+    # --- Merchant via MCP JSON-RPC 2.0 (`POST /mcp`) ---
+    async def call_mcp_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        rpc_payload = {
+            "jsonrpc": "2.0",
+            "id": uuid.uuid4().hex[:8],
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": arguments},
+        }
+        async with self._merchant_client() as client:
+            resp = await client.post("/mcp", json=rpc_payload)
+            resp.raise_for_status()
+            body = resp.json()
+        if "error" in body and body["error"]:
+            raise RuntimeError(f"MCP error: {body['error']}")
+        result = body.get("result") or {}
+        if result.get("isError"):
+            txt = ((result.get("content") or [{}])[0]).get("text", "MCP tool error")
+            raise RuntimeError(str(txt))
+        return dict(result.get("structuredContent") or {})
+
     async def search_products(
         self,
         query: str,
@@ -47,29 +67,23 @@ class AgentStoreAndPolicyClient:
         include_malicious: bool = False,
         force_offline: bool = False,
     ) -> dict[str, Any]:
-        async with self._merchant_client() as client:
-            resp = await client.get(
-                "/wolt/search",
-                params={
-                    "q": query,
-                    "limit": limit,
-                    "include_malicious": str(include_malicious).lower(),
-                    "force_offline": str(force_offline).lower(),
-                },
-            )
-            resp.raise_for_status()
-            return resp.json()
+        return await self.call_mcp_tool(
+            "wolt_search_products",
+            {
+                "query": query,
+                "limit": limit,
+                "include_malicious": include_malicious,
+                "force_offline": force_offline,
+            },
+        )
 
     async def compare_stores(
         self, queries: list[str], *, include_malicious: bool = False
     ) -> dict[str, Any]:
-        async with self._merchant_client() as client:
-            resp = await client.post(
-                "/ucp/compare",
-                json={"queries": queries, "include_malicious": include_malicious},
-            )
-            resp.raise_for_status()
-            return resp.json()
+        return await self.call_mcp_tool(
+            "ucp_compare_stores",
+            {"queries": queries, "include_malicious": include_malicious},
+        )
 
     async def create_cart(
         self,
@@ -79,25 +93,18 @@ class AgentStoreAndPolicyClient:
         items: list[dict[str, Any]],
         delivery_address: str,
     ) -> dict[str, Any]:
-        async with self._merchant_client() as client:
-            resp = await client.post(
-                "/ucp/carts",
-                json={
-                    "merchant_id": merchant_id,
-                    "venue_slug": venue_slug,
-                    "items": items,
-                    "delivery_address": delivery_address,
-                    "currency": "GEL",
-                },
-            )
-            resp.raise_for_status()
-            return resp.json()
+        return await self.call_mcp_tool(
+            "ucp_create_cart",
+            {
+                "merchant_id": merchant_id,
+                "venue_slug": venue_slug,
+                "items": items,
+                "delivery_address": delivery_address,
+            },
+        )
 
     async def get_order_status(self, order_id: str) -> dict[str, Any]:
-        async with self._merchant_client() as client:
-            resp = await client.get(f"/ucp/orders/{order_id}")
-            resp.raise_for_status()
-            return resp.json()
+        return await self.call_mcp_tool("ucp_get_order_status", {"order_id": order_id})
 
     # --- Policy / Guard ONLY (never Payment directly) ---
     async def create_mandate(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -141,7 +148,6 @@ class AgentStoreAndPolicyClient:
         async with self._policy_client() as client:
             resp = await client.post("/policy/evaluate-and-execute", json=payload)
             if resp.status_code == 404:
-                # Standalone Guard without monolith orchestrator: authorize only (no payment direct call)
                 g_resp = await client.post("/guard/authorize/payment", json=payload)
                 g_resp.raise_for_status()
                 g_data = g_resp.json()
