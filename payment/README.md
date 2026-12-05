@@ -1,15 +1,17 @@
-# ZariCart Payment — Rail 1: TBC Sandbox (GEL, Port 8005)
+# ZariCart Payment — Rail 1: Live Flitt (GEL) + TBC Sandbox (Port 8005)
 
-Stage 4 Payment execution service enforcing Guard Ed25519 tokens and TBC Bank Sandbox recurring payment flows.
+Stage 4 Payment execution service enforcing Guard Ed25519 tokens and executing live GEL payments through **Georgian Flitt Gateway** (`https://pay.flitt.com`) + **TBC Developer Portal** OAuth/FX.
 
 ## Features
 - **Zero-Bypass Guard Enforcement**: rejects (`HTTP 403`) any payment or refund without a valid, unconsumed Ed25519 `PaymentToken` or `RefundToken` signed by Guard (`:8004`).
+- **Live Flitt GEL Gateway (`https://docs.flitt.com`)**:
+  - `POST /api/recurring/` (`rectoken` host-to-host debit in GEL, routed through TBC Bank GE in sandbox).
+  - `POST /api/checkout/url` (`checkout_mode="hosted_url"` returns a live hosted Flitt payment link).
+  - `POST /api/status/order_id` & `POST /payment/flitt/callback` (SHA-1 verified status polling & webhook).
+  - `POST /api/reverse/order_id` (live full/partial GEL refund reversal).
+- **TBC Developer OAuth & Commercial FX**: live authentication against `test-api.tbcbank.ge/oauth/token` and live commercial USD/GEL rates, plus automatic live TPay upgrade when `TBC_CLIENT_ID`/`TBC_CLIENT_SECRET` are set.
 - **Idempotency Protection (`idempotency_key`)**: duplicate requests return the original settled receipt (`idempotent_replay=true`) without double-charging.
-- **TBC Sandbox Integration**:
-  - Authenticates against live TBC Developer Portal (`POST https://test-api.tbcbank.ge/oauth/token`) using `TBC_API_KEY` & `TBC_APP_SECRET`, and queries live TBC commercial USD/GEL rates.
-  - Supports TPay Recurring Payments (`/v1/tpay/payments/execution` + `recId`), full/partial Cancel/Refund (`/v1/tpay/payments/{payId}/cancel`), and live TPay credentials (`TBC_CLIENT_ID`, `TBC_CLIENT_SECRET`) when merchant checkout IDs are set.
-  - Bank rejection simulation (`insufficient_funds`, `bank_timeout`, `card_expired`) + safe recovery (`/payment/recover/{pay_id}`) with zero double charges.
-  - Async webhook (`POST /payment/tbc/callback`) + automatic parallel fallback status polling (`GET /payment/tbc/status/{pay_id}`).
+- **Bank Decline Safe Recovery**: simulation presets (`insufficient_funds`, `bank_timeout`, `card_expired`) + safe `/payment/recover/{pay_id}` with zero double charges.
 
 ## Run
 ```powershell

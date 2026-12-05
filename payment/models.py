@@ -49,6 +49,7 @@ class PayRequest(BaseModel):
         "none", "insufficient_funds", "bank_timeout", "card_expired"
     ] = "none"
     async_mode: bool = False
+    checkout_mode: Literal["recurring", "hosted_url"] = "recurring"
     sync_merchant_checkout: bool = False
 
 
@@ -76,6 +77,7 @@ class PayResponse(BaseModel):
     tbc_mode: str
     tbc_transaction_id: str | None = None
     tbc_rrn: str | None = None
+    checkout_url: str | None = None
     bank_error_code: str | None = None
     recovery_hint: str | None = None
     callback_received: bool = False
@@ -122,3 +124,4 @@ class RegisterCardRequest(BaseModel):
     card_mask: str = "4421********8812"
     expiry: str = "12/28"
     holder: str = "NINO BERIDZE"
+    flitt_rectoken: str | None = None

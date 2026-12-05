@@ -111,6 +111,7 @@ def stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(p_tbc, "get_live_oauth_status", _fake_oauth)
     monkeypatch.setattr(pay_settings, "tbc_client_id", "")
     monkeypatch.setattr(pay_settings, "tbc_client_secret", "")
+    monkeypatch.setattr(pay_settings, "flitt_enabled", False)
 
     p_svc = PaymentService(
         db=p_db,
@@ -346,3 +347,127 @@ def test_refund_requires_guard_token_and_executes_partial_and_full_cancel(stack)
     ui = stack.pc.get("/ui")
     assert ui.status_code == 200
     assert "ZariCart Payment" in ui.text
+
+
+def test_flitt_signature_and_gateway_flow(stack, monkeypatch: pytest.MonkeyPatch):
+    from payment.flitt_client import build_flitt_signature, verify_flitt_signature
+
+    # 1. Exact SHA-1 vector for test|1000|GEL|1549901|Test payment|TestOrder2|http://myshop/callback/
+    sig = build_flitt_signature(
+        "test",
+        {
+            "server_callback_url": "http://myshop/callback/",
+            "order_id": "TestOrder2",
+            "currency": "GEL",
+            "merchant_id": 1549901,
+            "order_desc": "Test payment",
+            "amount": 1000,
+        },
+    )
+    assert sig == "cd0edb710cbbdb6c2a4d965cdb91fdfabc343215"
+
+    # 2. Enable Flitt mode with mocked Flitt HTTP transport methods
+    monkeypatch.setattr(pay_settings, "flitt_enabled", True)
+    flitt = stack.p_svc.tbc.flitt
+
+    async def _mock_recurring(**kwargs):
+        return {
+            "payment_id": 1035999001,
+            "order_status": "approved",
+            "rrn": "1796479985",
+            "order_id": kwargs["order_id"],
+        }
+
+    async def _mock_checkout_url(**kwargs):
+        return {
+            "payment_id": "1035999002",
+            "checkout_url": "https://pay.flitt.com/merchants/demo/index.html?token=abc",
+            "response_status": "success",
+        }
+
+    async def _mock_status(order_id: str):
+        return {
+            "payment_id": 1035999002,
+            "order_status": "approved",
+            "rrn": "1796479999",
+            "order_id": order_id,
+        }
+
+    async def _mock_reverse(**kwargs):
+        return {
+            "reverse_status": "approved",
+            "transaction_id": "2307549999",
+            "reversal_amount": str(kwargs["amount_tetri"]),
+        }
+
+    monkeypatch.setattr(flitt, "execute_recurring", _mock_recurring)
+    monkeypatch.setattr(flitt, "create_checkout_url", _mock_checkout_url)
+    monkeypatch.setattr(flitt, "get_order_status", _mock_status)
+    monkeypatch.setattr(flitt, "reverse_order", _mock_reverse)
+
+    # Recurring debit via Flitt -> Succeeded + reversal
+    tok1, _, mandate_id = _issue_guard_payment_token(stack, qty=1)
+    r_rec = stack.pc.post(
+        "/payment/pay",
+        json={"payment_token": tok1, "idempotency_key": "idem-flitt-rec-1"},
+    ).json()
+    assert r_rec["pay_id"] == "flitt_pay_1035999001"
+    assert r_rec["status"] == "Succeeded"
+    assert r_rec["tbc_mode"] == "flitt_live_sandbox_plus_tbc_oauth"
+    assert r_rec["tbc_rrn"] == "1796479985"
+
+    # Refund via Flitt /api/reverse/order_id
+    g_ref = stack.gc.post(
+        "/guard/authorize/refund",
+        json={
+            "mandate_id": mandate_id,
+            "order_id": r_rec["order_id"],
+            "requested_refund_gel": 5.0,
+            "item_price_gel": 12.0,
+            "photo_sha256": "7" * 64,
+            "defect_reason": "Bruised tomatoes",
+        },
+    ).json()
+    rf = stack.pc.post(
+        "/payment/refund",
+        json={
+            "refund_token": g_ref["refund_token"],
+            "idempotency_key": "idem-flitt-rev-1",
+            "original_pay_id": r_rec["pay_id"],
+        },
+    ).json()
+    assert rf["status"] == "PartialReturned"
+    assert rf["tbc_cancel_ref"] == "2307549999"
+    assert rf["tbc_mode"] == "flitt_live_sandbox_plus_tbc_oauth"
+
+    # Hosted Checkout URL -> Processing -> Poll Status -> Succeeded
+    tok2, _, _ = _issue_guard_payment_token(stack, qty=1)
+    r_url = stack.pc.post(
+        "/payment/pay",
+        json={
+            "payment_token": tok2,
+            "idempotency_key": "idem-flitt-url-1",
+            "checkout_mode": "hosted_url",
+        },
+    ).json()
+    assert r_url["pay_id"] == "flitt_pay_1035999002"
+    assert r_url["status"] == "Processing"
+    assert r_url["checkout_url"].startswith("https://pay.flitt.com/")
+
+    polled = stack.pc.get(f"/payment/tbc/status/{r_url['pay_id']}").json()
+    assert polled["status"] == "Succeeded"
+    assert polled["tbc_rrn"] == "1796479999"
+
+    # Flitt callback SHA-1 verification test
+    cb_payload = {
+        "order_id": r_url["order_id"],
+        "order_status": "approved",
+        "payment_id": "1035999002",
+        "rrn": "1796479999",
+    }
+    cb_payload["signature"] = build_flitt_signature(pay_settings.flitt_secret_key, cb_payload)
+    assert verify_flitt_signature(pay_settings.flitt_secret_key, cb_payload)
+    cb_res = stack.pc.post("/payment/flitt/callback", json=cb_payload)
+    assert cb_res.status_code == 200
+    assert cb_res.json()["ok"] is True
+

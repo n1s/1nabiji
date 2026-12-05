@@ -8,26 +8,23 @@ from typing import Any
 import aiohttp
 
 from payment.config import settings
+from payment.flitt_client import FlittGatewayClient, map_flitt_status_to_internal
 
 logger = logging.getLogger("zaricart.payment.tbc")
 
 
 class TBCSandboxClient:
-    """TBC Bank Sandbox + TPay Recurring client.
+    """TBC Bank Sandbox + Live Georgian Flitt Gateway (GEL) client.
 
-    1. Authenticates against live TBC Developer Portal OAuth (`POST /oauth/token`)
-       using `TBC_API_KEY` + `TBC_APP_SECRET` and verifies live
-       TBC commercial FX (`/v1/exchange-rates/commercial`).
-    2. When E-Commerce merchant `TBC_CLIENT_ID` & `TBC_CLIENT_SECRET` are also set,
-       calls live `/v1/tpay/access-token`, `/v1/tpay/payments/execution`,
-       `GET /v1/tpay/payments/{payId}`, and `POST /v1/tpay/payments/{payId}/cancel`.
-    3. Otherwise, after live TBC Developer OAuth verification, executes the exact
-       TPay Recurring (`recId`) state machine in sandbox emulator mode so full
-       payment / rejection recovery / async webhook + polling / refund flows work
-       reliably offline or during live demos.
+    Priority order for execution:
+    1. Live TBC TPay E-Commerce (`TBC_CLIENT_ID` + `TBC_CLIENT_SECRET`).
+    2. Live Georgian Flitt Payment Gateway (`FLITT_ENABLED=true`, `pay.flitt.com`, GEL)
+       with live TBC Developer OAuth + commercial FX verification.
+    3. Stateful local TPay sandbox fallback (if Flitt is disabled or offline).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, flitt: FlittGatewayClient | None = None) -> None:
+        self.flitt = flitt or FlittGatewayClient()
         self._oauth_token: str | None = None
         self._oauth_scope: str = ""
         self._oauth_expires_at: float = 0.0
@@ -151,8 +148,10 @@ class TBCSandboxClient:
         extra: str = "",
         simulate_bank_error: str = "none",
         async_mode: bool = False,
+        checkout_mode: str = "recurring",
+        flitt_rectoken: str | None = None,
     ) -> dict[str, Any]:
-        """Execute POST /v1/tpay/payments/execution with recId."""
+        """Execute payment via TBC TPay E-Commerce, Live Flitt Gateway (GEL), or sandbox fallback."""
         if self.has_tpay_merchant_creds and simulate_bank_error == "none":
             tok = await self._get_tpay_access_token()
             async with aiohttp.ClientSession(
@@ -186,9 +185,9 @@ class TBCSandboxClient:
 
         # Verify live TBC Developer OAuth session if key is configured
         oauth_info = await self.get_live_oauth_status()
-        pay_id = f"tbc_pay_{uuid.uuid4().hex[:12]}"
 
         if simulate_bank_error != "none":
+            pay_id = f"tbc_pay_{uuid.uuid4().hex[:12]}"
             err_map = {
                 "insufficient_funds": ("TBC-51", "Insufficient funds on linked parent GEL card"),
                 "bank_timeout": ("TBC-91", "Issuer bank switch temporarily unreachable"),
@@ -216,6 +215,63 @@ class TBCSandboxClient:
                 "tbc_mode": oauth_info["mode"],
             }
 
+        # Priority 2: Live Georgian Flitt Payment Gateway (GEL, real HTTP API on pay.flitt.com)
+        if self.flitt.is_configured:
+            amount_tetri = max(1, int(round(amount_gel * 100)))
+            desc = f"ZariCart {extra or merchant_payment_id}"
+            try:
+                if checkout_mode == "hosted_url":
+                    flitt_res = await self.flitt.create_checkout_url(
+                        order_id=merchant_payment_id,
+                        amount_tetri=amount_tetri,
+                        order_desc=desc,
+                        currency="GEL",
+                    )
+                    pay_id = f"flitt_pay_{flitt_res['payment_id']}"
+                    return {
+                        "pay_id": pay_id,
+                        "status": "Processing",
+                        "bank_error_code": None,
+                        "bank_error_message": None,
+                        "transaction_id": str(flitt_res["payment_id"]),
+                        "rrn": None,
+                        "checkout_url": flitt_res.get("checkout_url"),
+                        "tbc_mode": "flitt_live_sandbox_plus_tbc_oauth",
+                        "flitt_raw": flitt_res,
+                    }
+
+                rectoken = (flitt_rectoken or settings.flitt_default_rectoken).strip()
+                flitt_res = await self.flitt.execute_recurring(
+                    order_id=merchant_payment_id,
+                    amount_tetri=amount_tetri,
+                    rectoken=rectoken,
+                    order_desc=desc,
+                    currency="GEL",
+                )
+                mapped_status = map_flitt_status_to_internal(
+                    str(flitt_res.get("order_status") or "approved")
+                )
+                pay_id = f"flitt_pay_{flitt_res['payment_id']}"
+                tx_id = str(flitt_res.get("payment_id") or "")
+                rrn = str(flitt_res.get("rrn") or "") or None
+                err_code = str(flitt_res.get("response_code") or "") or None
+                err_msg = str(flitt_res.get("response_description") or "") or None
+                return {
+                    "pay_id": pay_id,
+                    "status": mapped_status,
+                    "bank_error_code": err_code if mapped_status == "Failed" else None,
+                    "bank_error_message": err_msg if mapped_status == "Failed" else None,
+                    "transaction_id": tx_id,
+                    "rrn": rrn,
+                    "checkout_url": None,
+                    "tbc_mode": "flitt_live_sandbox_plus_tbc_oauth",
+                    "flitt_raw": flitt_res,
+                }
+            except Exception as exc:
+                logger.warning("Flitt gateway call failed, falling back to local sandbox: %s", exc)
+
+        # Priority 3: Local TPay sandbox fallback
+        pay_id = f"tbc_pay_{uuid.uuid4().hex[:12]}"
         tx_id = f"TX{uuid.uuid4().hex[:10].upper()}"
         rrn = f"634{uuid.uuid4().int % 10**9:09d}"
         initial_status = "Processing" if async_mode else "Succeeded"
@@ -238,12 +294,32 @@ class TBCSandboxClient:
             "bank_error_message": None,
             "transaction_id": tx_id,
             "rrn": rrn,
+            "checkout_url": None,
             "tbc_mode": oauth_info["mode"],
         }
 
-    async def get_payment_status(self, pay_id: str) -> dict[str, Any]:
-        """Poll GET /v1/tpay/payments/{payId}."""
-        if self.has_tpay_merchant_creds and not pay_id.startswith("tbc_pay_"):
+    async def get_payment_status(
+        self, pay_id: str, *, order_id: str | None = None
+    ) -> dict[str, Any]:
+        """Poll Flitt /api/status/order_id, TBC /v1/tpay/payments/{payId}, or local sandbox."""
+        if pay_id.startswith("flitt_pay_") and self.flitt.is_configured and order_id:
+            flitt_state = await self.flitt.get_order_status(order_id)
+            mapped = map_flitt_status_to_internal(
+                str(flitt_state.get("order_status") or "created")
+            )
+            return {
+                "payId": pay_id,
+                "status": mapped,
+                "transactionId": str(flitt_state.get("payment_id") or "") or None,
+                "rrn": str(flitt_state.get("rrn") or "") or None,
+                "flitt_order_status": flitt_state.get("order_status"),
+            }
+
+        if (
+            self.has_tpay_merchant_creds
+            and not pay_id.startswith("tbc_pay_")
+            and not pay_id.startswith("flitt_pay_")
+        ):
             tok = await self._get_tpay_access_token()
             async with aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=8.0)
@@ -267,10 +343,42 @@ class TBCSandboxClient:
         return dict(sim)
 
     async def cancel_or_refund(
-        self, pay_id: str, amount_gel: float, original_amount_gel: float
+        self,
+        pay_id: str,
+        amount_gel: float,
+        original_amount_gel: float,
+        *,
+        order_id: str | None = None,
+        reverse_id: str = "",
+        reason: str = "ZariCart Guard-approved refund",
     ) -> dict[str, Any]:
-        """Execute POST /v1/tpay/payments/{payId}/cancel (full or partial refund)."""
-        if self.has_tpay_merchant_creds and not pay_id.startswith("tbc_pay_"):
+        """Execute live Flitt /api/reverse/order_id, TBC /cancel, or local sandbox refund."""
+        new_status = (
+            "Returned" if amount_gel >= original_amount_gel - 0.01 else "PartialReturned"
+        )
+
+        if pay_id.startswith("flitt_pay_") and self.flitt.is_configured and order_id:
+            flitt_rev = await self.flitt.reverse_order(
+                order_id=order_id,
+                amount_tetri=max(1, int(round(amount_gel * 100))),
+                reverse_id=reverse_id,
+                comment=reason,
+                currency="GEL",
+            )
+            return {
+                "cancel_ref": str(
+                    flitt_rev.get("transaction_id") or f"flitt_rev_{uuid.uuid4().hex[:8]}"
+                ),
+                "status": new_status,
+                "tbc_mode": "flitt_live_sandbox_plus_tbc_oauth",
+                "flitt_raw": flitt_rev,
+            }
+
+        if (
+            self.has_tpay_merchant_creds
+            and not pay_id.startswith("tbc_pay_")
+            and not pay_id.startswith("flitt_pay_")
+        ):
             tok = await self._get_tpay_access_token()
             async with aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=10.0)
@@ -287,19 +395,19 @@ class TBCSandboxClient:
                     resp.raise_for_status()
                     data = await resp.json()
                     return {
-                        "cancel_ref": str(data.get("transactionId") or f"tbc_cncl_{uuid.uuid4().hex[:8]}"),
-                        "status": "Returned" if amount_gel >= original_amount_gel - 0.01 else "PartialReturned",
+                        "cancel_ref": str(
+                            data.get("transactionId") or f"tbc_cncl_{uuid.uuid4().hex[:8]}"
+                        ),
+                        "status": new_status,
                         "tbc_mode": "tbc_tpay_live",
                     }
 
         oauth_info = await self.get_live_oauth_status()
-        new_status = (
-            "Returned" if amount_gel >= original_amount_gel - 0.01 else "PartialReturned"
-        )
         if pay_id in self._sim_payments:
             self._sim_payments[pay_id]["status"] = new_status
             self._sim_payments[pay_id]["returnedAmount"] = round(
-                float(self._sim_payments[pay_id].get("returnedAmount", 0.0)) + amount_gel, 2
+                float(self._sim_payments[pay_id].get("returnedAmount", 0.0)) + amount_gel,
+                2,
             )
         return {
             "cancel_ref": f"tbc_cncl_{uuid.uuid4().hex[:10]}",

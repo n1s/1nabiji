@@ -89,12 +89,36 @@ class PaymentDatabase:
                 CREATE INDEX IF NOT EXISTS idx_pay_events ON payment_events(pay_id);
                 """
             )
+            pay_cols = {r["name"] for r in conn.execute("PRAGMA table_info(payments)").fetchall()}
+            if "checkout_url" not in pay_cols:
+                conn.execute("ALTER TABLE payments ADD COLUMN checkout_url TEXT")
+            card_cols = {r["name"] for r in conn.execute("PRAGMA table_info(recurring_cards)").fetchall()}
+            if "flitt_rectoken" not in card_cols:
+                conn.execute("ALTER TABLE recurring_cards ADD COLUMN flitt_rectoken TEXT")
+
             conn.execute(
                 """
-                INSERT OR IGNORE INTO recurring_cards (rec_id, card_mask, expiry, holder, active, created_at)
-                VALUES (?, ?, ?, ?, 1, ?)
+                INSERT OR IGNORE INTO recurring_cards (
+                    rec_id, card_mask, expiry, holder, flitt_rectoken, active, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 1, ?)
                 """,
-                (default_rec_id, "4421********8812", "12/28", "NINO BERIDZE (FAMILY)", _now_iso()),
+                (
+                    default_rec_id,
+                    "444455XXXXXX6666",
+                    "12/28",
+                    "NINO BERIDZE (FAMILY)",
+                    "I0wh7fBmFIdcY6K3Px2QugVrVR65sPafeZkPmRanOiRnXG",
+                    _now_iso(),
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE recurring_cards
+                SET flitt_rectoken = ?
+                WHERE rec_id = ? AND (flitt_rectoken IS NULL OR flitt_rectoken = '')
+                """,
+                ("I0wh7fBmFIdcY6K3Px2QugVrVR65sPafeZkPmRanOiRnXG", default_rec_id),
             )
             conn.commit()
 
@@ -112,18 +136,35 @@ class PaymentDatabase:
             ).fetchone()
         return dict(row) if row else None
 
-    def upsert_card(self, rec_id: str, card_mask: str, expiry: str, holder: str) -> dict[str, Any]:
+    def upsert_card(
+        self,
+        rec_id: str,
+        card_mask: str,
+        expiry: str,
+        holder: str,
+        flitt_rectoken: str | None = None,
+    ) -> dict[str, Any]:
         ts = _now_iso()
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO recurring_cards (rec_id, card_mask, expiry, holder, active, created_at)
-                VALUES (?, ?, ?, ?, 1, ?)
+                INSERT OR REPLACE INTO recurring_cards (
+                    rec_id, card_mask, expiry, holder, flitt_rectoken, active, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 1, ?)
                 """,
-                (rec_id, card_mask, expiry, holder, ts),
+                (rec_id, card_mask, expiry, holder, flitt_rectoken, ts),
             )
             conn.commit()
-        return {"rec_id": rec_id, "card_mask": card_mask, "expiry": expiry, "holder": holder, "active": 1, "created_at": ts}
+        return {
+            "rec_id": rec_id,
+            "card_mask": card_mask,
+            "expiry": expiry,
+            "holder": holder,
+            "flitt_rectoken": flitt_rectoken,
+            "active": 1,
+            "created_at": ts,
+        }
 
     def delete_card(self, rec_id: str) -> bool:
         with self._lock, self._connect() as conn:
@@ -147,6 +188,14 @@ class PaymentDatabase:
             ).fetchone()
         return dict(row) if row else None
 
+    def get_payment_by_order_id(self, order_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC LIMIT 1",
+                (order_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
     def save_payment(self, rec: dict[str, Any]) -> None:
         now = _now_iso()
         with self._lock, self._connect() as conn:
@@ -155,10 +204,10 @@ class PaymentDatabase:
                 INSERT INTO payments (
                     pay_id, idempotency_key, order_id, cart_id, mandate_id, guard_token_id,
                     rec_id, amount_gel, amount_tetri, status, returned_gel, tbc_mode,
-                    tbc_transaction_id, tbc_rrn, bank_error_code, recovery_hint,
+                    tbc_transaction_id, tbc_rrn, checkout_url, bank_error_code, recovery_hint,
                     callback_received, poll_count, merchant_checkout_json, request_json,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec["pay_id"],
@@ -175,6 +224,7 @@ class PaymentDatabase:
                     rec["tbc_mode"],
                     rec.get("tbc_transaction_id"),
                     rec.get("tbc_rrn"),
+                    rec.get("checkout_url"),
                     rec.get("bank_error_code"),
                     rec.get("recovery_hint"),
                     1 if rec.get("callback_received") else 0,

@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from payment.config import settings
 from payment.crypto import compute_tbc_callback_hmac, verify_ed25519_signature
+from payment.flitt_client import map_flitt_status_to_internal, verify_flitt_signature
 from payment.guard_client import GuardAndMerchantClient
 from payment.models import (
     PayRequest,
@@ -65,6 +66,7 @@ class PaymentService:
             tbc_mode=row["tbc_mode"],
             tbc_transaction_id=row.get("tbc_transaction_id"),
             tbc_rrn=row.get("tbc_rrn"),
+            checkout_url=row.get("checkout_url"),
             bank_error_code=row.get("bank_error_code"),
             recovery_hint=row.get("recovery_hint"),
             callback_received=bool(row.get("callback_received")),
@@ -183,7 +185,7 @@ class PaymentService:
 
         order_id = req.order_id or f"ord_{uuid.uuid4().hex[:10]}"
 
-        # Step 3: Execute TBC Sandbox recurring payment (POST /v1/tpay/payments/execution)
+        # Step 3: Execute payment (Live Flitt GEL / TBC TPay / local sandbox fallback)
         tbc_res = await self.tbc.execute_recurring_payment(
             rec_id=rec_id,
             amount_gel=tok.amount_gel,
@@ -191,14 +193,19 @@ class PaymentService:
             extra=f"cart:{tok.cart_id[:16]}",
             simulate_bank_error=req.simulate_bank_error,
             async_mode=req.async_mode,
+            checkout_mode=req.checkout_mode,
+            flitt_rectoken=card.get("flitt_rectoken"),
         )
         pay_id = tbc_res["pay_id"]
         status = tbc_res["status"]
+        checkout_url = tbc_res.get("checkout_url")
 
         recovery_hint = None
         if status == "Failed":
+            code = tbc_res.get("bank_error_code") or "ERR"
+            msg = tbc_res.get("bank_error_message") or "Gateway declined"
             recovery_hint = (
-                f"Bank rejected ({tbc_res.get('bank_error_code')}): {tbc_res.get('bank_error_message')}. "
+                f"Bank rejected ({code}): {msg}. "
                 "Zero funds charged. Retry safely via /payment/recover/{pay_id} with a new idempotency_key."
             )
 
@@ -230,6 +237,7 @@ class PaymentService:
                 "tbc_mode": tbc_res["tbc_mode"],
                 "tbc_transaction_id": tbc_res.get("transaction_id"),
                 "tbc_rrn": tbc_res.get("rrn"),
+                "checkout_url": checkout_url,
                 "bank_error_code": tbc_res.get("bank_error_code"),
                 "recovery_hint": recovery_hint,
                 "merchant_checkout": mc_checkout,
@@ -249,11 +257,14 @@ class PaymentService:
                 "status": status,
                 "tbc_mode": tbc_res["tbc_mode"],
                 "transaction_id": tbc_res.get("transaction_id"),
+                "rrn": tbc_res.get("rrn"),
+                "checkout_url": checkout_url,
                 "bank_error_code": tbc_res.get("bank_error_code"),
             },
         )
 
-        if status == "Processing":
+        # Hosted checkout URLs wait for user payment + polling/callback rather than auto-settling
+        if status == "Processing" and not checkout_url:
             self._schedule_async_settlement(pay_id)
 
         saved = self.db.get_payment(pay_id)
@@ -322,33 +333,93 @@ class PaymentService:
         )
         return {"ok": True, "pay_id": payload.PaymentId, "status": payload.Status}
 
+    async def handle_flitt_callback(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if payload.get("signature"):
+            if not verify_flitt_signature(settings.flitt_secret_key, payload):
+                raise HTTPException(status_code=403, detail="Invalid Flitt callback SHA-1 signature")
+
+        order_id = str(payload.get("order_id") or "")
+        row = self.db.get_payment_by_order_id(order_id) if order_id else None
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Payment for order_id '{order_id}' not found")
+
+        mapped = map_flitt_status_to_internal(str(payload.get("order_status") or ""))
+        if row["status"] in ("Returned", "PartialReturned") or (
+            row["status"] == "Succeeded" and mapped == "Succeeded"
+        ):
+            self.db.update_payment_status(row["pay_id"], callback_received=True)
+            return {"ok": True, "pay_id": row["pay_id"], "status": row["status"], "note": "already_settled"}
+
+        rectoken = str(payload.get("rectoken") or "").strip()
+        if rectoken and payload.get("masked_card"):
+            self.db.upsert_card(
+                row["rec_id"],
+                str(payload["masked_card"]),
+                "12/28",
+                "FLITT SAVED CARD",
+                flitt_rectoken=rectoken,
+            )
+
+        self.db.update_payment_status(
+            row["pay_id"],
+            status=mapped,
+            tbc_transaction_id=str(payload.get("payment_id") or "") or None,
+            tbc_rrn=str(payload.get("rrn") or "") or None,
+            callback_received=True,
+        )
+        self.db.append_event(
+            row["pay_id"],
+            "flitt_webhook_callback_received",
+            {"flitt_order_status": payload.get("order_status"), "mapped_status": mapped},
+        )
+        return {"ok": True, "pay_id": row["pay_id"], "status": mapped}
+
     async def poll_status(self, pay_id: str) -> PayResponse:
         row = self.db.get_payment(pay_id)
         if not row:
             raise HTTPException(status_code=404, detail=f"Payment '{pay_id}' not found")
 
-        tbc_state = await self.tbc.get_payment_status(pay_id)
+        tbc_state = await self.tbc.get_payment_status(pay_id, order_id=row["order_id"])
         polled_status = str(tbc_state.get("status") or row["status"])
 
         if row["status"] == "Processing" and polled_status != "Processing":
+            mc_checkout = None
+            req_meta = json.loads(row.get("request_json") or "{}")
+            if (
+                polled_status == "Succeeded"
+                and not row.get("merchant_checkout_json")
+                and req_meta.get("sync_merchant_checkout")
+            ):
+                try:
+                    mc_checkout = await self.clients.sync_merchant_checkout(
+                        cart_id=row["cart_id"],
+                        cart_hash="",
+                        payment_rail="tbc_sandbox_gel",
+                        guard_token_id=row["guard_token_id"],
+                        idempotency_key=row["idempotency_key"],
+                    )
+                except Exception as exc:
+                    mc_checkout = {"sync_warning": str(exc)}
+
             self.db.update_payment_status(
                 pay_id,
                 status=polled_status,
                 tbc_transaction_id=tbc_state.get("transactionId"),
                 tbc_rrn=tbc_state.get("rrn"),
                 inc_poll=True,
+                merchant_checkout=mc_checkout,
             )
             self.db.append_event(
                 pay_id,
                 "tbc_fallback_poll_settled",
-                {"polled_status": polled_status},
+                {"polled_status": polled_status, "flitt_order_status": tbc_state.get("flitt_order_status")},
             )
         else:
             self.db.update_payment_status(pay_id, inc_poll=True)
             self.db.append_event(
                 pay_id,
                 "tbc_status_polled",
-                {"polled_status": polled_status},
+                {"polled_status": polled_status, "flitt_order_status": tbc_state.get("flitt_order_status")},
             )
 
         updated = self.db.get_payment(pay_id)
@@ -416,14 +487,19 @@ class PaymentService:
             )
 
         tbc_cancel = await self.tbc.cancel_or_refund(
-            orig["pay_id"], refund_amount, float(orig["amount_gel"])
+            orig["pay_id"],
+            refund_amount,
+            float(orig["amount_gel"]),
+            order_id=orig["order_id"],
+            reverse_id=req.idempotency_key,
+            reason=req.reason,
         )
         new_returned_total = round(already_returned + refund_amount, 2)
         remaining_after = max(0.0, round(float(orig["amount_gel"]) - new_returned_total, 2))
         new_pay_status = "Returned" if remaining_after <= 0.01 else "PartialReturned"
 
         refund_id = f"rfnd_{uuid.uuid4().hex[:12]}"
-        msg = f"TBC Cancel/Refund executed ({refund_amount:.2f} GEL): {req.reason}"
+        msg = f"Refund executed via {tbc_cancel['tbc_mode']} ({refund_amount:.2f} GEL): {req.reason}"
 
         self.db.update_payment_status(
             orig["pay_id"],
@@ -452,6 +528,7 @@ class PaymentService:
                 "amount_gel": refund_amount,
                 "guard_refund_token_id": rtok.token_id,
                 "cancel_ref": tbc_cancel["cancel_ref"],
+                "mode": tbc_cancel["tbc_mode"],
             },
         )
 

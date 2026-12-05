@@ -40,10 +40,11 @@
 <body>
   <header>
     <div>
-      <h1>ZariCart Payment — Rail 1: TBC Sandbox (GEL)</h1>
-      <div class="sub">Zero-Bypass Guard Ed25519 Verification • Idempotency Protection • TBC OAuth &amp; Recurring (recId) • Webhook + Polling • Cancel/Refund</div>
+      <h1>ZariCart Payment — Rail 1: Live Flitt (GEL) + TBC Sandbox</h1>
+      <div class="sub">Zero-Bypass Guard Ed25519 • Live Georgian Flitt (recurring rectoken, hosted checkout, reverse) • Live TBC OAuth &amp; FX • Idempotency</div>
     </div>
     <div class="badges">
+      <span id="badgeFlitt" class="badge warn">Flitt GEL: checking...</span>
       <span id="badgeTBC" class="badge warn">TBC OAuth: checking...</span>
       <span id="badgeFX" class="badge">TBC USD Rate: ...</span>
       <button onclick="refreshAll()">Refresh Status</button>
@@ -83,11 +84,15 @@
         </label>
       </div>
       <div class="btn-row">
-        <button class="green" onclick="execPay(false)">Pay Sync</button>
-        <button class="primary" onclick="execPay(true)">Pay Async (Processing -&gt; Poll/Callback)</button>
+        <button class="green" onclick="execPay(false, 'recurring')">Pay Sync (Flitt Recurring GEL)</button>
+        <button class="primary" onclick="execPay(true, 'hosted_url')">Create Flitt Checkout URL</button>
         <button class="danger" onclick="testNoToken()">Test Zero-Token Block (403)</button>
         <button onclick="pollLastPay()">Poll Status</button>
         <button class="amber" onclick="sendCallback()">Send TBC Callback</button>
+      </div>
+      <div id="checkoutBanner" style="display:none;margin:8px 0;padding:10px;border-radius:8px;background:#0f291e;border:1px solid #16a34a;">
+        <a id="checkoutLink" href="#" target="_blank" rel="noopener" style="color:#4ade80;font-weight:700;text-decoration:none;">Open Live Flitt Checkout Page ↗</a>
+        <span style="color:#94a3b8;font-size:12px;margin-left:8px;">(Pay with card 4444555566661111 or Demo Bank, then click Poll Status)</span>
       </div>
       <pre id="payOut">{}</pre>
     </section>
@@ -158,6 +163,14 @@
 
     async function refreshAll() {
       const [h, cards, hist] = await Promise.all([api("/health"), api("/payment/cards"), api("/payment/history")]);
+      const bf = document.getElementById("badgeFlitt");
+      if (h.flitt_gateway && h.flitt_gateway.enabled) {
+        bf.textContent = `Flitt GEL: LIVE SANDBOX (ID ${h.flitt_gateway.merchant_id})`;
+        bf.className = "badge ok";
+      } else {
+        bf.textContent = "Flitt GEL: disabled";
+        bf.className = "badge warn";
+      }
       const b = document.getElementById("badgeTBC");
       b.textContent = h.tbc_live_oauth.authenticated
         ? `TBC OAuth: LIVE (${h.tbc_live_oauth.mode})`
@@ -170,7 +183,9 @@
       document.getElementById("historyOut").textContent = JSON.stringify(hist, null, 2);
     }
 
-    async function execPay(asyncMode) {
+    async function execPay(asyncMode, checkoutMode = "recurring") {
+      const banner = document.getElementById("checkoutBanner");
+      banner.style.display = "none";
       try {
         const raw = document.getElementById("payTokenJson").value.trim();
         const tok = parseTokenInput(raw, "payment_token", "Guard PaymentToken JSON");
@@ -182,11 +197,16 @@
             rec_id: document.getElementById("payRecId").value.trim(),
             simulate_bank_error: document.getElementById("payBankErr").value,
             async_mode: asyncMode,
+            checkout_mode: checkoutMode,
             sync_merchant_checkout: document.getElementById("paySyncMerchant").checked,
           }),
         });
         lastPayId = res.pay_id;
         document.getElementById("refPayId").value = lastPayId;
+        if (res.checkout_url) {
+          document.getElementById("checkoutLink").href = res.checkout_url;
+          banner.style.display = "block";
+        }
         document.getElementById("payOut").textContent = JSON.stringify(res, null, 2);
       } catch (e) {
         document.getElementById("payOut").textContent = e.message;

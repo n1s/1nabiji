@@ -54,10 +54,15 @@ async def health() -> dict[str, Any]:
     tbc_live = await service.tbc.get_live_oauth_status()
     return {
         "ok": True,
-        "service": "payment_tbc_sandbox",
+        "service": "payment_tbc_plus_flitt",
         "guard_base_url": service.clients.guard_base_url,
         "tbc_developer_key_configured": service.tbc.has_developer_key,
         "tbc_live_oauth": tbc_live,
+        "flitt_gateway": {
+            "enabled": service.tbc.flitt.is_configured,
+            "base_url": settings.flitt_base_url,
+            "merchant_id": settings.flitt_merchant_id,
+        },
         "recurring_cards_count": len(service.db.list_cards()),
     }
 
@@ -70,7 +75,7 @@ async def payment_ui() -> FileResponse:
 @app.get("/")
 async def root() -> dict[str, Any]:
     return {
-        "service": "ZariCart Payment Rail 1 (TBC Sandbox GEL)",
+        "service": "ZariCart Payment Rail 1 (Live Flitt GEL + TBC Sandbox)",
         "endpoints": {
             "ui": "/ui",
             "health": "/health",
@@ -78,7 +83,8 @@ async def root() -> dict[str, Any]:
             "pay": "POST /payment/pay",
             "recover": "POST /payment/recover/{pay_id}",
             "refund": "POST /payment/refund",
-            "callback": "POST /payment/tbc/callback",
+            "tbc_callback": "POST /payment/tbc/callback",
+            "flitt_callback": "POST /payment/flitt/callback",
             "status_poll": "GET /payment/tbc/status/{pay_id}",
             "history": "GET /payment/history",
         },
@@ -93,7 +99,13 @@ async def list_cards() -> dict[str, Any]:
 @app.post("/payment/cards")
 async def register_card(req: RegisterCardRequest) -> dict[str, Any]:
     rec_id = req.rec_id or f"rec_tbc_{uuid.uuid4().hex[:8]}"
-    return service.db.upsert_card(rec_id, req.card_mask, req.expiry, req.holder)
+    return service.db.upsert_card(
+        rec_id,
+        req.card_mask,
+        req.expiry,
+        req.holder,
+        flitt_rectoken=req.flitt_rectoken,
+    )
 
 
 @app.delete("/payment/cards/{rec_id}")
@@ -122,6 +134,11 @@ async def refund(req: RefundExecuteRequest) -> RefundExecuteResponse:
 @app.post("/payment/tbc/callback")
 async def tbc_callback(payload: TBCCallbackPayload) -> dict[str, Any]:
     return await service.handle_tbc_callback(payload)
+
+
+@app.post("/payment/flitt/callback")
+async def flitt_callback(payload: dict[str, Any]) -> dict[str, Any]:
+    return await service.handle_flitt_callback(payload)
 
 
 @app.get("/payment/tbc/status/{pay_id}", response_model=PayResponse)
