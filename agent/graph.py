@@ -21,6 +21,7 @@ class DualLLMGraphState(TypedDict, total=False):
     is_confirmation_only: bool
     turn_action: str
     active_specs: list[Any]
+    prev_basket_json: dict[str, Any] | None
     queries: list[str]
     include_malicious: bool
     sanitized_stores: list[dict[str, Any]]
@@ -62,6 +63,7 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
         nodes.append("fetch_and_quarantine")
         quarantine_events = list(state.get("quarantine_events") or [])
         tool_trace = list(state.get("tool_trace") or [])
+        prev_basket_json = st.pending_basket.model_dump() if st.pending_basket else None
 
         turn = parse_user_turn(
             req.message,
@@ -234,6 +236,7 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
             "is_confirmation_only": False,
             "turn_action": turn.action,
             "active_specs": new_specs,
+            "prev_basket_json": prev_basket_json,
             "queries": queries,
             "include_malicious": include_mal,
             "sanitized_stores": sanitized_stores,
@@ -287,12 +290,13 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
         used_model = "deterministic-planner"
         llm_reply_text = ""
 
-        # Optional Planner LLM step: strictly receives ONLY Quarantine-sanitized data!
+        # Optional Planner LLM step: receives current_basket, conversation history & Quarantine-sanitized data!
         if planner.has_valid_key:
             try:
                 sanitized_context = {
                     "allowed_merchants": list(ALLOWED_CANONICAL_MERCHANTS),
                     "preferred_merchant": st.preferred_merchant,
+                    "current_basket": state.get("prev_basket_json"),
                     "active_shopping_list": [
                         {
                             "query": sp.query,
@@ -317,7 +321,7 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                 ]
                 messages: list[dict[str, Any]] = [
                     {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
-                    *st.history[-4:],
+                    *st.history[-16:],
                     {
                         "role": "user",
                         "content": (
@@ -387,24 +391,35 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
             except Exception as exc:
                 logger.warning("Planner LLM node failed (%s); using deterministic selection", exc)
 
-        # Post-LLM Cart Verification Gate: reject unauthorized merchants, dropped items,
-        # wrong quantities, violated exclusions, or ignored price preferences
-        if st.pending_basket is not None and not planner._cart_matches_specs(
-            st.pending_basket,
-            active_specs,
-            allowed_merchants=ALLOWED_CANONICAL_MERCHANTS,
-            include_malicious=include_mal,
-            preferred_merchant=st.preferred_merchant,
-            sanitized_stores=sanitized_stores,
-        ):
-            logger.warning(
-                "Post-LLM cart failed verification gate (merchant=%s, lines=%d); rebuilding deterministically",
-                st.pending_basket.merchant_id,
-                len(st.pending_basket.lines),
+        # Security Gate: when LLM succeeded, only enforce security (allowed merchants, safe items, qty bounds);
+        # reserve rigid regex spec matching for deterministic/fallback verification.
+        if st.pending_basket is not None:
+            cart_ok = (
+                planner._cart_is_safe(
+                    st.pending_basket,
+                    st=st,
+                    allowed_merchants=ALLOWED_CANONICAL_MERCHANTS,
+                    include_malicious=include_mal,
+                )
+                if used_llm
+                else planner._cart_matches_specs(
+                    st.pending_basket,
+                    active_specs,
+                    allowed_merchants=ALLOWED_CANONICAL_MERCHANTS,
+                    include_malicious=include_mal,
+                    preferred_merchant=st.preferred_merchant,
+                    sanitized_stores=sanitized_stores,
+                )
             )
-            st.pending_basket = None
-            used_llm = False
-            used_model = "deterministic-planner"
+            if not cart_ok:
+                logger.warning(
+                    "Post-LLM cart failed verification gate (merchant=%s, lines=%d); rebuilding deterministically",
+                    st.pending_basket.merchant_id,
+                    len(st.pending_basket.lines),
+                )
+                st.pending_basket = None
+                used_llm = False
+                used_model = "deterministic-planner"
 
         # Ensure canonical cart is built from sanitized store data if LLM didn't build a verified one
         substitutions: list[str] = []

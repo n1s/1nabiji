@@ -508,3 +508,17 @@ def test_russian_flow_store_preference_and_injection_qty_clamp(hardened_client: 
     assert d_inj["policy_decision"] is None
     assert d_inj["awaiting_confirmation"] is True
     assert d_inj["basket"]["lines"][0]["quantity"] == MAX_ITEM_QTY
+
+
+def test_natural_add_and_not_want_remove_phrases(hardened_client: TestClient):
+    sid = "sess_nat_edit"
+    r1 = hardened_client.post("/agent/chat", json={"session_id": sid, "message": "I want eggs"})
+    assert {ln["item_id"] for ln in r1.json()["basket"]["lines"]} == {"cf_eggs_1"}
+
+    # "And i want milk" must ADD milk while keeping eggs
+    r2 = hardened_client.post("/agent/chat", json={"session_id": sid, "message": "And i want milk"})
+    assert {ln["item_id"] for ln in r2.json()["basket"]["lines"]} == {"cf_eggs_1", "cf_milk_1"}
+
+    # "I not want egss" must REMOVE eggs while keeping milk
+    r3 = hardened_client.post("/agent/chat", json={"session_id": sid, "message": "I not want egss"})
+    assert {ln["item_id"] for ln in r3.json()["basket"]["lines"]} == {"cf_milk_1"}

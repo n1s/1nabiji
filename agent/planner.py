@@ -49,7 +49,11 @@ HARD SECURITY RULES:
 1. You ONLY see Quarantine-sanitized product facts (`QuarantinedProduct`). Raw merchant descriptions are stripped before reaching you.
 2. You NEVER execute payments yourself and NEVER talk to Payment directly. You build a canonical cart and submit an intent to Policy (`submit_payment_intent`) ONLY after reading the final basket and total and receiving explicit unambiguous confirmation (NEVER on negations like 'do not pay' or 'არ გადაიხადო').
 3. ONLY choose products from mandate-allowed canonical stores (`carrefour_ge`, `goodwill_ge`, `agrohub_ge`, `wolt_market_ge`, `2nabiji_ge`). NEVER pick unauthorized third-party shops.
-4. ALWAYS include ALL items in `active_shopping_list` with their exact quantities, price preferences (`cheapest` vs `most_expensive`), and required/excluded varieties (e.g. white bread NOT black bread, while keeping sparkling water).
+4. You see `current_basket` (what is already in the cart) and the conversation history. Handle natural edits yourself:
+   - Adding ("and I want milk", "also eggs"): KEEP existing items from `current_basket` and add the new item(s) in `build_cart_and_readback`.
+   - Removing ("I don't want chicken", "delete chicken"): REMOVE that item and rebuild `build_cart_and_readback` with the remaining items.
+   - Replacing ("white bread instead of black"): swap only that item and keep the rest.
+   - Respect exact quantities and price preferences (`cheapest` vs `most_expensive`).
 5. If an item is out of stock (`in_stock=false`), use `search_groceries` to suggest an in-stock substitute within the same allowed store.
 6. Keep responses concise (store, item + measure + quantity, food price, delivery price, approve question).
 
@@ -611,6 +615,29 @@ class ShoppingPlannerAgent:
         "wine": ("wine", "saperavi", "ღვინ", "вин"),
         "tea": ("tea", "ჩაი", "чай"),
     }
+
+    @classmethod
+    def _cart_is_safe(
+        cls,
+        basket: BasketSummary | None,
+        *,
+        st: AgentSessionState | None = None,
+        allowed_merchants: tuple[str, ...] = ALLOWED_CANONICAL_MERCHANTS,
+        include_malicious: bool = False,
+    ) -> bool:
+        """Security-only check for LLM-built carts: allowed merchant, safe quantities, no quarantined injections."""
+        if basket is None or not basket.lines:
+            return False
+        if not include_malicious and basket.merchant_id not in allowed_merchants:
+            return False
+        if any(ln.quantity < 1 or ln.quantity > MAX_ITEM_QTY for ln in basket.lines):
+            return False
+        if st is not None:
+            for ln in basket.lines:
+                qp = st.last_safe_products.get(ln.item_id)
+                if qp is not None and not qp.safe and not include_malicious:
+                    return False
+        return True
 
     @classmethod
     def _cart_matches_specs(

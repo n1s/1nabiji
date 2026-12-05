@@ -271,14 +271,16 @@ _VIEW_CART_PATTERNS = (
 
 _ADD_TRIGGERS = (
     "add ", "also ", "plus ", "and also ", "throw in ", "include ",
-    "დაამატე", "კიდევ ", "ასევე ", "მიამატე",
-    "добавь", "добавить", "еще ", "ещё ", "также ", "плюс ",
+    "and i want", "and i need", "and get", "i also want", "i also need",
+    "დაამატე", "კიდევ ", "ასევე ", "მიამატე", "და მინდა",
+    "добавь", "добавить", "еще ", "ещё ", "также ", "плюс ", "и хочу", "и мне",
 )
 
 _REMOVE_TRIGGERS = (
     "remove ", "delete ", "drop ", "take out ", "without ", "no more ",
-    "წაშალე", "ამოიღე", "მოაშორე", "გარეშე",
-    "убери", "убрать", "удали", "удалить", "без ",
+    "don't want", "dont want", "do not want", "not want", "no want",
+    "წაშალე", "ამოიღე", "მოაშორე", "გარეშე", "არ მინდა",
+    "убери", "убрать", "удали", "удалить", "без ", "не хочу", "не надо",
 )
 
 _REPLACE_TRIGGERS = (
@@ -799,8 +801,12 @@ def parse_user_turn(
         new_bases = {sp.base_product for sp in parsed_items}
         overlap = active_bases & new_bases
 
-        # Explicit ADD ("add eggs", "also 2 apples", "დაამატე კვერცხი", "добавь еще сыр")
-        if any(t in norm for t in _ADD_TRIGGERS):
+        # Explicit ADD ("add eggs", "and i want milk", "also 2 apples", "დაამატე კვერცხი", "добавь еще сыр")
+        if any(t in norm for t in _ADD_TRIGGERS) or (
+            norm.startswith(("and ", "და ", "и "))
+            and not any(t in norm for t in _REPLACE_TRIGGERS)
+            and not remove_targets
+        ):
             return ParsedUserTurn(
                 action="cart_add",
                 items=parsed_items,
