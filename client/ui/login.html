@@ -4,10 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>1nabiji — Sign in</title>
-<link rel="stylesheet" href="/static/app.css">
 <style>
-  /* The login page is served before /static is behind auth, so it inlines the
-     few rules it needs rather than depending on the stylesheet loading. */
+  /* Everything is inlined on purpose: /login must render with ZERO
+     authenticated subresources. A <link> to /static/app.css would 401 and the
+     browser would pop its credential dialog over this page. */
+  :root {
+    --bg: #0b1220; --surface: #131c2e; --surface-2: #1b2740; --line: #24314d;
+    --text: #eaf0ff; --muted: #93a2c0; --accent: #3b82f6; --err: #ef4444;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f4f6fb; --surface:#fff; --surface-2:#eef2fa; --line:#d7deec;
+            --text:#0d1526; --muted:#5a6880; }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 18px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    display: flex;
   body { justify-content: center; align-items: center; }
   .login-wrap {
     width: 100%; max-width: 360px; padding: 24px;

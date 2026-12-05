@@ -59,6 +59,8 @@ _EXEMPT_PREFIXES = (
     "/login",   # the password page itself must be reachable unauthenticated
     "/unlock",
     "/logout",
+    "/static",  # CSS/JS only, no data: a 401 here makes browsers show their
+                # native credential dialog on top of the login page
     "/api/channels/telegram",  # Telegram pushes biometric verifications here
     "/telegram/webhook",
     "/docs",

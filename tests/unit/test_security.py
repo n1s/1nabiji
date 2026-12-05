@@ -203,3 +203,24 @@ def test_api_call_still_gets_401_challenge() -> None:
     r = c.get("/", headers={"Accept": "application/json"})
     assert r.status_code == 401
     assert "Basic" in r.headers["www-authenticate"]
+
+
+def test_static_is_exempt_so_login_never_pops_a_dialog() -> None:
+    """A 401 on a stylesheet makes the browser show its credential dialog on top
+    of the login page. Assets carry no data, so they stay open."""
+    c = TestClient(make_app(user="family", password="s3cret"))
+    r = c.get("/static/app.css")
+    # No route in this minimal app, but crucially NOT a 401 challenge.
+    assert r.status_code == 404
+    assert "www-authenticate" not in {k.lower() for k in r.headers}
+
+
+def test_login_page_references_no_authenticated_subresource() -> None:
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parents[2] / "client" / "ui" / "login.html").read_text()
+    # Match real tags only — the page's own comment mentions <link> in prose.
+    import re as _re
+    assert 'href="/static' not in html
+    assert not _re.search(r"<script\s+src=", html)
+    assert not _re.search(r"<link\s+rel=", html)
