@@ -89,6 +89,7 @@ def test_frontend_backend_contract_wiring(client) -> None:
     assert "setMandateId(data.mandate_id)" in index_html
     assert "/agent/history/" in index_html
     assert "/api/voice/stt" in index_html
+    assert "prepareSpeechText" in index_html
 
     family_html = client.get("/family").text
     assert 'href="/"' in family_html
@@ -99,6 +100,8 @@ def test_frontend_backend_contract_wiring(client) -> None:
     chat_html = client.get("/chat").text
     assert 'appendMsg("agent", replyText' not in chat_html
     assert 'appendMsg("agent", lastReplyText' in chat_html
+    assert "prepareSpeechText" in chat_html
+    assert "speakReply(lastReplyText, lastReplyLang)" in chat_html
 
     approve_html = client.get("/approve").text
     assert "e.details || e.payload" in approve_html

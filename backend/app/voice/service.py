@@ -17,12 +17,15 @@ with only ELEVENLABS_API_KEY works, and one with both uses Groq for STT
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncIterator
 from typing import Any
 
 from app.voice.providers import (
     GEORGIAN_TTS_MODELS,
+    EdgeTTSProvider,
     VoiceError,
+    prepare_speech_text,
     provider_matrix,
     select_stt_provider,
     select_tts_provider,
@@ -33,6 +36,59 @@ logger = logging.getLogger(__name__)
 _BCP47 = {"ka": "ka-GE", "ru": "ru-RU", "en": "en-US"}
 
 
+def _tts_explicitly_disabled(preferred: str) -> bool:
+    pref = (preferred or "").strip().lower()
+    if pref in ("none", "off"):
+        return True
+    if pref in ("", "auto"):
+        return os.getenv("VOICE_TTS_PROVIDER", "auto").strip().lower() in ("none", "off")
+    return False
+
+
+async def _prime_stream(raw_iter: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """Pull the first non-empty audio chunk before committing HTTP 200.
+
+    Raises VoiceError if the provider fails before emitting audio so we can
+    transparently fall back to Edge Neural TTS instead of sending a 0-byte MP3.
+    """
+    first_chunk = b""
+    try:
+        async for chunk in raw_iter:
+            if chunk:
+                first_chunk = chunk
+                break
+    except BaseException:
+        if hasattr(raw_iter, "aclose"):
+            try:
+                await raw_iter.aclose()  # type: ignore[attr-defined]
+            except Exception:
+                pass
+        raise
+
+    if not first_chunk:
+        if hasattr(raw_iter, "aclose"):
+            try:
+                await raw_iter.aclose()  # type: ignore[attr-defined]
+            except Exception:
+                pass
+        raise VoiceError("empty_tts_stream")
+
+    async def _chained() -> AsyncIterator[bytes]:
+        try:
+            yield first_chunk
+            async for chunk in raw_iter:
+                if chunk:
+                    yield chunk
+        finally:
+            if hasattr(raw_iter, "aclose"):
+                try:
+                    await raw_iter.aclose()  # type: ignore[attr-defined]
+                except Exception:
+                    pass
+
+    return _chained()
+
+
 class VoiceGatewayService:
     """STT/TTS facade. Stateless per call; providers are constructed on demand
     so env changes (and tests) take effect without a restart."""
@@ -40,10 +96,12 @@ class VoiceGatewayService:
     def health(self) -> dict[str, Any]:
         stt = select_stt_provider()
         tts = select_tts_provider()
+        edge = EdgeTTSProvider()
         return {
             "ok": True,
             "stt_provider": getattr(stt, "name", None),
             "tts_provider": getattr(tts, "name", None),
+            "tts_fallback_provider": edge.name if edge.configured else None,
             "providers": provider_matrix(),
             "georgian_tts_models": sorted(GEORGIAN_TTS_MODELS),
             "supported_languages": ["ka", "ru", "en"],
@@ -74,6 +132,21 @@ class VoiceGatewayService:
         result.setdefault("used_stt", True)
         return result
 
+    def _tts_candidates(self, provider: str = "auto") -> list[Any]:
+        if _tts_explicitly_disabled(provider):
+            return []
+        req = (provider or "").strip().lower()
+        edge = EdgeTTSProvider()
+        if req == "edge_tts":
+            return [edge] if edge.configured else []
+        candidates: list[Any] = []
+        chosen = select_tts_provider(provider)
+        if chosen is not None:
+            candidates.append(chosen)
+        if edge.configured:
+            candidates.append(edge)
+        return candidates
+
     async def synthesize(
         self,
         *,
@@ -82,31 +155,40 @@ class VoiceGatewayService:
         voice_id: str | None = None,
         provider: str = "auto",
     ) -> dict[str, Any]:
-        """Buffered TTS (base64). Falls back to browser Web Speech when no
-        provider is configured, so /chat always has *some* voice."""
-        chosen = select_tts_provider(provider)
-        if chosen is None:
-            return {
-                "ok": True,
-                "provider": "browser_webspeech_fallback",
-                "language": language,
-                "lang_bcp47": _BCP47.get(language, "en-US"),
-                "text": text,
-                "audio_base64": None,
-                "mime_type": None,
-            }
-        payload = await chosen.tts_base64(text=text, language=language)
-        return {"ok": True, **payload}
+        """Buffered TTS (base64). Uses ElevenLabs when active, falls back to Edge
+        Neural TTS (ka-GE-EkaNeural), and finally browser Web Speech if offline."""
+        spoken = prepare_speech_text(text, language)
+        for cand in self._tts_candidates(provider):
+            try:
+                payload = await cand.tts_base64(text=spoken, language=language)
+                return {"ok": True, **payload}
+            except VoiceError as exc:
+                logger.warning("voice TTS candidate %s failed (%s); trying fallback", cand.name, exc)
+                continue
+
+        return {
+            "ok": True,
+            "provider": "browser_webspeech_fallback",
+            "language": language,
+            "lang_bcp47": _BCP47.get(language, "en-US"),
+            "text": spoken,
+            "audio_base64": None,
+            "mime_type": None,
+        }
 
     async def tts_stream(
         self, *, text: str, language: str = "ka", provider: str = "auto"
     ) -> AsyncIterator[bytes] | None:
-        """Streaming TTS for progressive playback. None = no provider (caller
-        should fall back to browser speech)."""
-        chosen = select_tts_provider(provider)
-        if chosen is None:
-            return None
-        return chosen.tts_stream(text=text, language=language)
+        """Streaming TTS for progressive playback. Falls back from ElevenLabs to
+        Edge Neural TTS (ka-GE-EkaNeural); returns None only if offline/disabled."""
+        spoken = prepare_speech_text(text, language)
+        for cand in self._tts_candidates(provider):
+            try:
+                return await _prime_stream(cand.tts_stream(text=spoken, language=language))
+            except VoiceError as exc:
+                logger.warning("voice TTS stream %s failed (%s); trying fallback", cand.name, exc)
+                continue
+        return None
 
     async def mint_stt_token(self, provider: str = "auto") -> dict[str, Any]:
         """Single-use token for browser-side realtime STT."""

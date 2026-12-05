@@ -30,10 +30,16 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from typing import Any, Protocol, runtime_checkable
 
 import httpx
+
+try:
+    import edge_tts  # type: ignore[import-untyped]
+except Exception:  # pragma: no cover - optional if uninstalled
+    edge_tts = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +51,40 @@ GEORGIAN_TTS_MODELS = frozenset(
 DEFAULT_TTS_MODEL = "eleven_v4_turbo"
 DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"  # Sarah (premade; library is API-blocked on free tier)
 DEFAULT_STT_MODEL = "scribe_v3_live"
+DEFAULT_GROQ_STT_MODEL = "whisper-large-v3"
+DEFAULT_KA_STT_PROMPT = (
+    "გამარჯობა, მე მინდა ვიყიდო პროდუქტები: პური, რძე, კვერცხი, ყველი, "
+    "შოკოლადი, კანფეტები, ყურძენი, ხინკალი, არაყი, ჭაჭა, წყალი, ყავა, ჩაი."
+)
 
 _TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+
+_EMOJI_AND_SYMBOLS_RE = re.compile(
+    "["
+    "\U0001F300-\U0001FAFF"
+    "\u2600-\u27BF"
+    "\u2190-\u21FF"
+    "\uFE0E\uFE0F\u200B-\u200D\uFEFF"
+    "]+"
+)
+
+_EDGE_VOICES = {
+    "ka": "ka-GE-EkaNeural",
+    "ru": "ru-RU-SvetlanaNeural",
+    "en": "en-US-JennyNeural",
+}
+
+
+def prepare_speech_text(text: str, language: str = "ka") -> str:
+    """Normalize text for TTS: replace ₾ currency symbol and strip emojis/markdown
+    so voices never read 'checkmark' or skip words around pictographs."""
+    raw = str(text or "")
+    gel_word = {"ka": " ლარი", "ru": " лари", "en": " GEL"}.get(language, " GEL")
+    cleaned = raw.replace("₾", gel_word)
+    cleaned = _EMOJI_AND_SYMBOLS_RE.sub(" ", cleaned)
+    cleaned = cleaned.replace("**", " ").replace("__", " ").replace("`", "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or raw.strip()
 
 
 class VoiceError(RuntimeError):
@@ -170,12 +208,13 @@ class ElevenLabsProvider:
                 f"ELEVENLABS_MODEL={self.model!r} cannot speak Georgian; "
                 f"use one of {sorted(GEORGIAN_TTS_MODELS)}"
             )
+        spoken = prepare_speech_text(text, language)
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             async with client.stream(
                 "POST",
                 f"https://api.elevenlabs.io/v1/text-to-speech/{self.voice_id}/stream",
                 headers={**self._headers, "Accept": "audio/mpeg"},
-                json={"text": text, "model_id": self.model},
+                json={"text": spoken, "model_id": self.model},
             ) as resp:
                 if resp.status_code != 200:
                     body = (await resp.aread()).decode("utf-8", "replace")[:200]
@@ -199,6 +238,71 @@ class ElevenLabsProvider:
 
 
 # --------------------------------------------------------------------------- #
+# Edge Neural TTS (keyless Georgian/Russian/English fallback)
+# --------------------------------------------------------------------------- #
+class EdgeTTSProvider:
+    """Microsoft Edge Neural TTS fallback (ka-GE-EkaNeural, zero API key needed)."""
+
+    name = "edge_tts"
+
+    def voice_for(self, language: str) -> str:
+        env_key = f"EDGE_TTS_VOICE_{(language or 'ka').upper()}"
+        return os.getenv(env_key, "").strip() or _EDGE_VOICES.get(language, _EDGE_VOICES["ka"])
+
+    @property
+    def configured(self) -> bool:
+        return edge_tts is not None
+
+    @property
+    def georgian_capable(self) -> bool:
+        return True
+
+    def health(self) -> dict[str, Any]:
+        return {
+            "provider": self.name,
+            "configured": self.configured,
+            "tts_model": self.voice_for("ka"),
+            "georgian_capable": self.georgian_capable,
+        }
+
+    async def tts_stream(self, *, text: str, language: str) -> AsyncIterator[bytes]:
+        if edge_tts is None:
+            raise VoiceError("edge_tts_not_installed")
+        spoken = prepare_speech_text(text, language)
+        if not spoken:
+            raise VoiceError("edge_tts_empty_text")
+        voice = self.voice_for(language)
+        try:
+            comm = edge_tts.Communicate(spoken, voice, connect_timeout=6, receive_timeout=15)
+            emitted = False
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    data = chunk.get("data") or b""
+                    if data:
+                        emitted = True
+                        yield data
+            if not emitted:
+                raise VoiceError("edge_tts_empty_audio")
+        except VoiceError:
+            raise
+        except Exception as exc:
+            raise VoiceError(f"edge_tts failed: {exc}") from exc
+
+    async def tts_synthesize(self, *, text: str, language: str) -> bytes:
+        return b"".join([c async for c in self.tts_stream(text=text, language=language)])
+
+    async def tts_base64(self, *, text: str, language: str) -> dict[str, Any]:
+        audio = await self.tts_synthesize(text=text, language=language)
+        return {
+            "audio_base64": base64.b64encode(audio).decode("ascii"),
+            "mime_type": "audio/mpeg",
+            "provider": self.name,
+            "model": self.voice_for(language),
+            "language": language,
+        }
+
+
+# --------------------------------------------------------------------------- #
 # Groq Whisper (STT only)
 # --------------------------------------------------------------------------- #
 class GroqWhisperProvider:
@@ -209,7 +313,7 @@ class GroqWhisperProvider:
     def __init__(self) -> None:
         self.api_key = os.getenv("OPENAI_API_KEY", "").strip()
         self.base_url = os.getenv("OPENAI_BASE_URL", "https://api.groq.com/openai/v1").strip()
-        self.model = os.getenv("AGENT_STT_MODEL", "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo"
+        self.model = os.getenv("AGENT_STT_MODEL", DEFAULT_GROQ_STT_MODEL).strip() or DEFAULT_GROQ_STT_MODEL
 
     @property
     def configured(self) -> bool:
@@ -224,12 +328,19 @@ class GroqWhisperProvider:
     ) -> dict[str, Any]:
         if not self.configured:
             raise VoiceError("groq_not_configured")
+        form_data: dict[str, str] = {"model": self.model}
+        if language and language != "auto":
+            form_data["language"] = language
+        if language in ("ka", "auto", ""):
+            prompt = os.getenv("AGENT_STT_PROMPT", DEFAULT_KA_STT_PROMPT).strip()
+            if prompt:
+                form_data["prompt"] = prompt
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             resp = await client.post(
                 f"{self.base_url}/audio/transcriptions",
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 files={"file": (filename, audio, content_type)},
-                data={"model": self.model, "language": language},
+                data=form_data,
             )
             if resp.status_code != 200:
                 raise VoiceError(f"groq stt failed: HTTP {resp.status_code}")

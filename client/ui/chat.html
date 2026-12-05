@@ -485,30 +485,54 @@ async function sendMessage(confirmIntent) {
 
 /* TTS through the voice gateway: /api/voice/tts/stream (mp3 chunks) with a
    browser SpeechSynthesis fallback when no provider is configured. */
+function prepareSpeechText(text, targetLang) {
+  const gelWord = targetLang === "en" ? " GEL" : (targetLang === "ru" ? " лари" : " ლარი");
+  return String(text || "")
+    .replace(/₾/g, gelWord)
+    .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u2190-\u21FF\uFE0E\uFE0F\u200B-\u200D\uFEFF]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 let currentAudio = null;
 async function speakReply(text, lang) {
-  if (!text) return;
+  const targetLang = lang || "ka";
+  const clean = prepareSpeechText(text, targetLang);
+  if (!clean) return;
   try {
-    if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+    if (currentAudio) {
+      currentAudio.pause();
+      if (currentAudio._blobUrl) URL.revokeObjectURL(currentAudio._blobUrl);
+      currentAudio = null;
+    }
     const r = await fetch("/api/voice/tts/stream", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ text, language: lang || "ka", provider: "auto" }),
+      body: JSON.stringify({ text: clean, language: targetLang, provider: "auto" }),
     });
-    if (!r.ok) { browserSpeak(text, lang); return; }
+    if (!r.ok) { browserSpeak(clean, targetLang); return; }
     const blob = await r.blob();
-    if (!blob.size) { browserSpeak(text, lang); return; }
-    currentAudio = new Audio(URL.createObjectURL(blob));
+    if (!blob.size) { browserSpeak(clean, targetLang); return; }
+    const url = URL.createObjectURL(blob);
+    currentAudio = new Audio(url);
+    currentAudio._blobUrl = url;
     await currentAudio.play();
   } catch (e) {
-    browserSpeak(text, lang);
+    browserSpeak(clean, targetLang);
   }
 }
 
 function browserSpeak(text, lang) {
   if (!("speechSynthesis" in window)) return;
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang === "ka" ? "ka-GE" : (lang === "ru" ? "ru-RU" : "en-US");
+  const targetLang = lang || "ka";
+  const clean = prepareSpeechText(text, targetLang);
+  if (!clean) return;
+  const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+  if (targetLang === "ka" && voices.length > 0 && !voices.some(v => (v.lang || "").toLowerCase().startsWith("ka"))) {
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = targetLang === "ka" ? "ka-GE" : (targetLang === "ru" ? "ru-RU" : "en-US");
   window.speechSynthesis.speak(u);
 }
 
@@ -570,10 +594,8 @@ async function restoreSessionHistory() {
 }
 
 function speakLast() {
-  if (!lastReplyText || !("speechSynthesis" in window)) return;
-  const u = new SpeechSynthesisUtterance(lastReplyText);
-  u.lang = lastReplyLang === "en" ? "en-US" : (lastReplyLang === "ru" ? "ru-RU" : "ka-GE");
-  window.speechSynthesis.speak(u);
+  if (!lastReplyText) return;
+  speakReply(lastReplyText, lastReplyLang);
 }
 
 async function toggleMic() {
@@ -591,9 +613,11 @@ async function toggleMic() {
       mediaRec.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
       mediaRec.onstop = async () => {
         stream.getTracks().forEach(t => t.stop());
-        const blob = new Blob(audioChunks, { type: "audio/webm" });
+        const mime = (mediaRec.mimeType || "audio/webm").split(";")[0].trim();
+        const ext = mime.includes("ogg") ? "ogg" : (mime.includes("mp4") ? "mp4" : "webm");
+        const blob = new Blob(audioChunks, { type: mime });
         const fd = new FormData();
-        fd.append("file", blob, "voice.webm");
+        fd.append("file", blob, `voice.${ext}`);
         fd.append("language", "ka");
         const r = await fetch("/agent/stt", { method: "POST", body: fd });
         if (r.ok) {
