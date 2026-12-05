@@ -67,3 +67,29 @@ never by merging the branches:
 cd ~/git/1nabiji-dev && uv run pytest tests merchant/tests guard/tests payment/tests -q
 git fetch origin && git rebase origin/dev      # keep the branch linear
 ```
+
+## Deployment hazard: stale pre-split copies
+
+The repo moved to `backend/` + `contracts/` + `client/` (option C). A server
+that was first deployed **before** the split still has `guard/`, `merchant/`,
+`payment/`, `agent/`, `solana_rail/`, `app/` at the repo root. With
+`PYTHONPATH=backend:contracts`, Python resolves `import agent.clients` to the
+**root** copy — so code changes land in `backend/agent/` and never take effect.
+
+This is exactly how a security fix appeared to do nothing in production.
+
+```bash
+# one-time cleanup on any host deployed before the split
+ssh a1 'cd ~/1nabiji && for d in guard merchant payment agent solana_rail app; do sudo rm -rf "$d"; done'
+
+# verify which file Python actually imports, BEFORE restarting
+ssh a1 'cd ~/1nabiji && PYTHONPATH=backend:contracts .venv/bin/python -c \
+  "import agent.clients as c, guard.merchant_client as g; print(c.__file__); print(g.__file__)"'
+# expected: .../1nabiji/backend/agent/clients.py  (not .../1nabiji/agent/...)
+
+# deploy: sync only the split trees, never the repo root
+rsync -az --exclude .venv --exclude __pycache__ --exclude .env --exclude '*.db' \
+  backend/app backend/guard backend/merchant backend/payment backend/agent \
+  backend/solana_rail contracts client tests \
+  a1:~/1nabiji/
+```
