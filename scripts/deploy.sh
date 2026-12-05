@@ -43,6 +43,9 @@ rsync -az --delete \
 echo "==> removing stale pre-split copies (they shadow backend/ and contracts/)"
 ssh "$HOST" "cd $DEST && for d in guard merchant payment agent solana_rail app app_contracts; do [ -d \"\$d\" ] && rm -rf \"\$d\"; done; true"
 
+echo "==> syncing dependencies (a merged pyproject.toml needs its packages)"
+ssh "$HOST" "cd $DEST && ~/.local/bin/uv sync --no-dev 2>&1 | tail -3 || uv sync --no-dev 2>&1 | tail -3"
+
 echo "==> verifying Python resolves the split tree"
 ssh "$HOST" "cd $DEST && PYTHONPATH=backend:contracts .venv/bin/python - <<'PY'
 import agent.clients, guard.main, app.main, app_contracts
