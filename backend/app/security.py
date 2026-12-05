@@ -196,6 +196,9 @@ class AccessGuardMiddleware(BaseHTTPMiddleware):
         )
 
     async def dispatch(self, request: Request, call_next):  # noqa: ANN001
+        if request.scope.get("internal_monolith_call") is True:
+            return await call_next(request)
+
         path = request.url.path
         if _is_exempt(path):
             return await call_next(request)

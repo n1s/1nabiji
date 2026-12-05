@@ -224,3 +224,25 @@ def test_login_page_references_no_authenticated_subresource() -> None:
     assert 'href="/static' not in html
     assert not _re.search(r"<script\s+src=", html)
     assert not _re.search(r"<link\s+rel=", html)
+
+
+def test_monolith_internal_calls_work_with_auth_enabled(clean_env) -> None:
+    """When FRONT_PASS is set, authenticated /agent/chat must not 401 on internal
+    ASGITransport hops (agent -> merchant / policy -> guard)."""
+    clean_env.delenv("ACCESS_GUARD", raising=False)
+    for k, v in {"BASIC_AUTH_USER": "family", "FRONT_PASS": "s3cret"}.items():
+        clean_env.setenv(k, v)
+    from app.main import create_monolith_app
+
+    c = TestClient(create_monolith_app())
+    # Unauthenticated API call is still rejected
+    assert c.post("/agent/chat", json={"session_id": "sec_1", "message": "milk"}).status_code == 401
+    # Authenticated call succeeds including internal agent -> merchant MCP/UCP calls
+    r = c.post(
+        "/agent/chat",
+        headers=_basic("family", "s3cret"),
+        json={"session_id": "sec_1", "message": "buy milk", "language": "en"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json().get("basket") is not None
+
