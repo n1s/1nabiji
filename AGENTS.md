@@ -21,6 +21,7 @@ Everything lands in an append-only audit log.
 |---|---|
 | [`PRD.md`](PRD.md) | **First, always.** Module contracts, hard constraints, acceptance criteria. The spec is normative — where this file and the PRD disagree, the PRD wins. |
 | [`README.md`](README.md) | Architecture diagram, demo scenarios, what's real vs mock. |
+| [`DATA.md`](DATA.md) | **Before touching `app/store` or anything catalog-related.** Schema, loading, quirks of the shipped data, provenance. |
 
 ## Knowledge repo: `~/git/gaia`
 
@@ -29,10 +30,11 @@ subsystem. **Read from there instead of guessing APIs or crawling the web.**
 
 | You are working on... | Load |
 |---|---|
-| Payments (TBC / Flitt sandbox) | `~/git/gaia/.agents/skills/tbc-bank-api/SKILL.md`, `~/git/gaia/.agents/skills/bank-of-georgia-api/SKILL.md`, `~/git/gaia/.agents/skills/flitt-integration-skill/SKILL.md` — then only the references their routing tables name. **No invented endpoints/fields/signatures.** Flitt sandbox needs no registration: merchant `1549901`, secret `test`, card `4444555566661111` |
+| Payments (TBC / Flitt sandbox) | `~/git/gaia/.agents/skills/tbc-bank-api/SKILL.md`, `~/git/gaia/.agents/skills/bank-of-georgia-api/SKILL.md`, `~/git/gaia/.agents/skills/flitt-integration-skill/SKILL.md` — then only the references their routing tables name. **No invented endpoints/fields/signatures.** Flitt sandbox credentials live in `.env.example` (public test values, no registration). |
 | Mandates / AP2 / agent commerce | `~/git/gaia/docs/ucp/` (spec; AP2 mandates: `specification/payment/extensions/ap2-mandates.md`) |
 | Voice — Georgian STT/TTS | `~/git/gaia/docs/elevenlabs.md` + `~/git/gaia/docs/elevenlabs/`. **Georgian requires model `eleven_v4` / `eleven_v4_turbo` / `eleven_v3*`** — `eleven_turbo_v2_5` in `.env.example` does NOT cover `ka` |
 | FastAPI / backend | `~/git/gaia/docs/fastapi/` — `README.md` first (routing table), `reference/` for API lookup |
+| API request/response shapes | `app/contracts/schemas.py` — pydantic models, the single source of truth. Channels and modules reuse these; never define private duplicates. |
 | UCP store tools (MCP) | `~/git/gaia/docs/ucp/specification/shopping/` — cart/checkout MCP bindings; `~/git/gaia/docs/ucp/IMPLEMENTATION.md` for SDKs |
 
 ## Hard rules (from PRD §2 — non-negotiable)
@@ -52,11 +54,13 @@ subsystem. **Read from there instead of guessing APIs or crawling the web.**
 
 ## State of the repo
 
-Scaffold only: `app/{store,policy,payment,agent,ui}` are empty packages,
-`data/raw` + `data/seed` empty, `docs/` empty, no `pyproject.toml` yet.
-3 commits: initial, README, PRD. Current phase: **implement PRD §4 modules A–E
-to pass §5 acceptance criteria.** Use `uv` (`uv init`, `uv add fastapi ...`) —
-never bare pip.
+Scaffold + API contract: `app/{store,policy,payment,agent,ui,voice,channels/telegram,contracts}`
+exist; `app/contracts/schemas.py` is the agreed API surface. Check `git log`
+for implementation progress. **Catalog data has landed:**
+`data/seed/catalog.sqlite` (1 442 products) + `data/raw/*.json` — read
+[`DATA.md`](DATA.md) before wiring up `app/store`. Current phase: implement
+PRD §4 modules A–E to pass §5 acceptance criteria. Channels (Telegram, voice)
+call core functions through the contract — never SQLite directly.
 
 ## Conventions
 
