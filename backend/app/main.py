@@ -83,6 +83,17 @@ def create_monolith_app() -> FastAPI:
         name="thumbs",
     )
 
+    # Client JS modules (api.js, voice.js) served from the client tree.
+    # Caddy serves this path directly in production; this mount keeps `uvicorn`
+    # standalone (and tests) working without a reverse proxy.
+    _static_dir = UI_DIR / "static"
+    if _static_dir.is_dir():
+        monolith.mount(
+            "/static",
+            StaticFiles(directory=str(_static_dir)),
+            name="client-static",
+        )
+
     # Core microservice domain routers
     _include_app_routes(
         monolith,
@@ -171,22 +182,34 @@ def create_monolith_app() -> FastAPI:
             "audit_chain": guard_main.firewall.db.verify_audit_chain(),
         }
 
-    @monolith.get("/", include_in_schema=False)
-    async def home() -> HTMLResponse:
+    @monolith.get("/dev", include_in_schema=False)
+    async def dev_index() -> HTMLResponse:
+        """Developer console index (moved off / — the product UI owns the root)."""
         return HTMLResponse(
             """
-            <!DOCTYPE html><html><head><meta charset="utf-8"><title>1nabiji</title>
+            <!DOCTYPE html><html><head><meta charset="utf-8"><title>1nabiji — dev</title>
             <style>body{font-family:Inter,system-ui,sans-serif;background:#0b1020;color:#eef3ff;padding:40px;max-width:820px;margin:auto}
             a{color:#38bdf8;text-decoration:none;font-weight:600} .card{background:#131b31;border:1px solid #2a375c;border-radius:12px;padding:18px;margin:12px 0}</style>
             </head><body>
             <h1>🛡️ 1nabiji — Unified Modular Monolith</h1>
-            <div class="card"><a href="/chat">🛒 /chat — Parent Voice/Text Grocery Agent + Vision Refund</a></div>
+            <div class="card"><a href="/">🛒 / — New client GUI (parent chat + /family dashboard)</a></div>
+            <div class="card"><a href="/chat">🛒 /chat — Legacy rich chat (vision refund, STT controls)</a></div>
             <div class="card"><a href="/approve">👨‍👩‍👧 /approve — Family AP2 Mandates, HITL Approval &amp; Audit Log</a></div>
             <div class="card"><a href="/api/channels/telegram/biometry">👆 /api/channels/telegram/biometry — Telegram Fingerprint Mini App</a></div>
             <div class="card">Consoles: <a href="/store/ui">/store/ui</a> • <a href="/policy/ui">/policy/ui</a> • <a href="/payment/ui">/payment/ui</a> • <a href="/docs">/docs</a></div>
             </body></html>
             """
         )
+
+    @monolith.get("/", include_in_schema=False)
+    async def ui_root() -> FileResponse:
+        """Client GUI: the parent shopping chat is the product entry point."""
+        return FileResponse(UI_DIR / "index.html")
+
+    @monolith.get("/family", include_in_schema=False)
+    async def ui_family() -> FileResponse:
+        """Family dashboard: limits, categories, shops, orders, approvals, card."""
+        return FileResponse(UI_DIR / "family.html")
 
     @monolith.get("/chat", include_in_schema=False)
     async def ui_chat() -> FileResponse:
