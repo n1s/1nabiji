@@ -408,6 +408,30 @@ class GuardDatabase:
             ).fetchone()
         return dict(row) if row else None
 
+    def list_hitl_requests(
+        self, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM hitl_requests WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM hitl_requests ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            try:
+                item["request"] = json.loads(item.get("request_json") or "{}")
+            except Exception:
+                item["request"] = {}
+            out.append(item)
+        return out
+
     def update_hitl_decision(
         self,
         hitl_id: str,

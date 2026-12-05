@@ -17,19 +17,19 @@
 
 ## 2. Current Architecture & Implementation Status
 
-### Implemented & Verified (`17/17` pytest passing)
+### Implemented & Verified (`21/21` pytest passing)
 
-| Service | Directory | Port | UI | Purpose |
+| Service / Module | Directory | Port / Route | UI | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **Merchant (MCP + UCP)** | `merchant/` | `8003` | `/ui` | Live Wolt Tbilisi search + local `cache.json` fallback + merged 2Nabiji catalog (`1,444+` items), `{en, ka}` translations, UCP compare/cart/checkout/delivery, MCP JSON-RPC 2.0, malicious promo trap store. |
-| **Agent Guard (Firewall)** | `guard/` | `8004` | `/ui` | Independent security boundary: Ed25519 AP2 Mandates, `VoiceIntentProof`, authoritative Merchant cart re-verification (`cart_hash`), live NBG GEL/USD FX (`300s` TTL), OpenAI-SDK Guard LLM + deterministic regex floor, HITL gate (`> 40 GEL`), refund blast-radius (`<= 25 GEL`), append-only SHA-256 hash-chain audit DB. |
-| **Payment Rail 1 (Flitt + TBC)** | `payment/` | `8005` | `/ui` | Zero-bypass token enforcement (`HTTP 403` without valid Guard Ed25519 token), `idempotency_key` anti-double-charge, **live Flitt GEL Gateway** (`recurring` `rectoken`, hosted `checkout_url`, `status/order_id`, partial/full `reverse/order_id`), live TBC OAuth + commercial FX, bank rejection recovery (`/payment/recover/{pay_id}`), Merchant UCP checkout sync. |
-| **Telegram Biometry** | `telrgram_biometry/` | `8000` | `/` | Telegram Mini App (`aiogram 3` + FastAPI + auto `cloudflared` tunnel) verifying device fingerprint via `Telegram.WebApp.BiometricManager` (`Bot API 7.2+`). |
+| **Unified Monolith** | `app/` | `8000` (single process) | `/`, `/chat`, `/approve` | Modular monolith (`app/main.py`) bridging Store, Policy (`evaluate_and_execute`), Payment, Stage 5 Agent, and unified Parent (`/chat`) + Family (`/approve`) UIs. |
+| **Merchant (MCP + UCP)** | `merchant/` | `8003` (or `/wolt`, `/ucp`, `/mcp`) | `/ui` (`/store/ui`) | Live Wolt Tbilisi search + local `cache.json` fallback + merged 2Nabiji catalog (`1,444+` items), `{en, ka}` translations, UCP compare/cart/checkout/delivery, MCP JSON-RPC 2.0, malicious promo trap store. |
+| **Agent Guard (Firewall)** | `guard/` | `8004` (or `/guard`, `/policy`) | `/ui` (`/policy/ui`) | Independent security boundary: Ed25519 AP2 Mandates, `VoiceIntentProof`, authoritative Merchant cart re-verification (`cart_hash`), live NBG GEL/USD FX (`300s` TTL), OpenAI-SDK Guard LLM + deterministic regex floor, HITL gate (`> 40 GEL`), refund blast-radius (`<= 25 GEL`), append-only SHA-256 hash-chain audit DB. |
+| **Payment Rail 1 (Flitt + TBC)** | `payment/` | `8005` (or `/payment`) | `/ui` (`/payment/ui`) | Zero-bypass token enforcement (`HTTP 403` without valid Guard Ed25519 token), `idempotency_key` anti-double-charge, **live Flitt GEL Gateway** (`recurring` `rectoken`, hosted `checkout_url`, `status/order_id`, partial/full `reverse/order_id`), live TBC OAuth + commercial FX, bank rejection recovery (`/payment/recover/{pay_id}`), Merchant UCP checkout sync. |
+| **Stage 5 Agent (Dual-LLM + Vision + STT)** | `agent/` | `8006` (or `/agent`) | `/chat` | **Quarantine LLM** sanitizes untrusted product descriptions; **Planner LLM** shops in Georgian/Russian/English with zero direct Payment access; **Vision LLM** (`qwen/qwen3.8-27b`) analyzes damaged-item photos; **Whisper STT** (`whisper-large-v3-turbo`) transcribes voice. |
+| **Telegram Biometry** | `telrgram_biometry/` | `8000` (standalone) | `/` | Telegram Mini App (`aiogram 3` + FastAPI + auto `cloudflared` tunnel) verifying device fingerprint via `Telegram.WebApp.BiometricManager` (`Bot API 7.2+`). |
 
-### Remaining Roadmap Stages (To Build Next)
-1. **Stage 5 (`agent/`):** Dual-LLM architecture (**Quarantine LLM** extracts structured facts from untrusted product text; **Planner LLM** runs store comparison & cart assembly without touching raw untrusted descriptions) + **Vision LLM** defect analysis for damaged-item refunds (`qwen/qwen3.8-27b` on Groq already supports Vision for images `>= 32x32 px`).
-2. **Stage 6 (`voice/` + unified frontend):** Multilingual STT (`whisper-large-v3` / `whisper-large-v3-turbo` on Groq) for Georgian/Russian/English, TTS, unified Elder Voice UI + Family Dashboard, wired to `telrgram_biometry/` as optional biometric confirmation for HITL / high-value orders.
-3. **Stage 7 (`solana/` Rail 2):** Real Solana Devnet x402 / USDC escrow rail consuming Guard `PaymentToken.amount_usdc` / `RefundToken.amount_usdc` (`payment_rail="solana_x402_escrow"`).
+### Remaining Roadmap Stage
+1. **Stage 7 (`solana/` Rail 2):** Real Solana Devnet x402 / USDC escrow rail consuming Guard `PaymentToken.amount_usdc` / `RefundToken.amount_usdc` (`payment_rail="solana_x402_escrow"`).
 
 ---
 
@@ -80,19 +80,28 @@
 
 Run from `D:\PycharmProject\DuckTape` with `(.venv)` activated:
 
-### Run Full Test Suite (all 17 tests)
+### Run Full Test Suite (all 21 tests)
 ```powershell
-python -m pytest merchant/tests guard/tests payment/tests -v
+python -m pytest merchant/tests guard/tests payment/tests tests -v
 ```
-- Note: Unit tests mock/isolate external APIs (Groq, NBG, Wolt, Flitt) via `monkeypatch` and `httpx.ASGITransport` so pytest runs reliably offline in ~5 seconds.
+- Note: Unit tests mock/isolate external APIs (Groq, NBG, Wolt, Flitt) via `monkeypatch` and `httpx.ASGITransport` so pytest runs reliably offline in ~6 seconds.
 - Live Groq + Guard E2E smoke test: `python -m guard.smoke_test_live`
 
-### Launch Services Locally
+### Launch Unified Modular Monolith (Recommended Single Command)
+```powershell
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+- Parent Shopping + Vision Refund UI: `http://127.0.0.1:8000/chat`
+- Family HITL Approval + Mandates + Audit UI: `http://127.0.0.1:8000/approve`
+- Service Consoles: `http://127.0.0.1:8000/store/ui`, `/policy/ui`, `/payment/ui`, `/docs`
+
+### Or Launch Microservices Separately
 Run each in a separate terminal:
 ```powershell
 python -m uvicorn merchant.main:app --host 127.0.0.1 --port 8003
 python -m uvicorn guard.main:app --host 127.0.0.1 --port 8004
 python -m uvicorn payment.main:app --host 127.0.0.1 --port 8005
+python -m uvicorn agent.main:app --host 127.0.0.1 --port 8006
 ```
 Web consoles:
 - Merchant Console: `http://127.0.0.1:8003/ui`
@@ -108,6 +117,16 @@ python telrgram_biometry/main.py
 
 ## 6. Key File Map
 
+- `app/`
+  - `app/main.py` — Unified FastAPI modular monolith mounting Store, Policy, Payment, Agent, and `/chat` + `/approve` UIs
+  - `app/policy/orchestrator.py` — `PolicyOrchestrator.evaluate_and_execute(intent)` bridging Guard → Payment
+  - `app/ui/chat.html` & `app/ui/approve.html` — Parent Georgian Voice/Text UI and Family Approval/Audit Dashboard
+- `agent/`
+  - `agent/quarantine.py` — Untrusted-data Quarantine LLM + deterministic injection filter
+  - `agent/planner.py` — Georgian/Russian/English Shopping Planner LLM with tool calling (zero direct `payment` imports)
+  - `agent/vision.py` — Multimodal Vision defect inspector (`qwen/qwen3.8-27b`) + OCR injection detector
+  - `agent/voice.py` — Groq Whisper STT (`whisper-large-v3-turbo`)
+  - `agent/main.py` — Standalone Agent FastAPI (`:8006`) + reusable router
 - `merchant/`
   - `merchant/main.py` — FastAPI app (`:8003`), search, UCP, MCP endpoints
   - `merchant/wolt_client.py` — Unauthenticated Wolt Tbilisi API + cache fallback + 2Nabiji merge

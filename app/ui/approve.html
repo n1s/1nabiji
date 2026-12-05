@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZariCart / 1nabiji — Family Approval &amp; Audit (/approve)</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131b31;
+      --panel-2: #192340;
+      --border: #2a375c;
+      --text: #eef3ff;
+      --muted: #93a3c7;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, Segoe UI, system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 14px 22px;
+      background: #0f162a;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .nav a {
+      color: var(--text);
+      text-decoration: none;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .nav a.active { border-color: var(--accent); color: var(--accent); }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+    .badge.ok { color: #86efac; border-color: #166534; background: #052e16; }
+    .badge.warn { color: #fde68a; border-color: #92400e; background: #451a03; }
+    .badge.err { color: #fca5a5; border-color: #991b1b; background: #450a0a; }
+    .grid {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card.full { grid-column: 1 / -1; }
+    .card h2 { margin: 0; font-size: 16px; color: var(--accent); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 3px; }
+    input, select {
+      width: 100%;
+      background: #0c1224;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+    }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 9px 13px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--accent);
+      color: #04101f;
+    }
+    button.green { background: var(--green); color: #04210f; }
+    button.red { background: var(--red); color: #fff; }
+    button.ghost { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+    .hitl-item {
+      background: #0c1224;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    pre {
+      margin: 0;
+      background: #080d1a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 12px;
+      max-height: 260px;
+      overflow: auto;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>👨‍👩‍👧 ZariCart / 1nabiji — Family Control &amp; Audit (/approve)</h1>
+    <div class="sub">Ed25519 AP2 Mandates • HITL Escalation Approval • Telegram Biometry • Immutable SHA-256 Audit Log</div>
+  </div>
+  <div class="nav">
+    <span id="chainBadge" class="badge">Chain: checking...</span>
+    <span id="blockedBadge" class="badge err">Blocked: 0</span>
+    <a href="/chat">/chat (Parent)</a>
+    <a href="/approve" class="active">/approve (Family)</a>
+    <a href="/store/ui">Store</a>
+    <a href="/policy/ui">Guard</a>
+    <a href="/payment/ui">Payment</a>
+  </div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>1. Create Signed AP2 Mandate (Ed25519)</h2>
+    <div class="row">
+      <div style="flex:1;"><label>Principal (Child Abroad)</label><input id="principal" value="child_abroad_nika" /></div>
+      <div style="flex:1;"><label>Beneficiary (Parent)</label><input id="beneficiary" value="parent_tbilisi_nino" /></div>
+    </div>
+    <div class="row">
+      <div style="flex:1;"><label>Daily Limit (GEL)</label><input id="dailyLimit" type="number" value="60" /></div>
+      <div style="flex:1;"><label>Auto-Approve Limit (GEL)</label><input id="autoLimit" type="number" value="40" /></div>
+      <div style="flex:1;"><label>Refund Cap (GEL)</label><input id="refundLimit" type="number" value="25" /></div>
+    </div>
+    <div><label>Allowed Delivery Address</label><input id="address" value="Tbilisi, Rustaveli Ave 12" /></div>
+    <div class="row">
+      <button class="green" onclick="createMandate(60, 40)">Create ZariCart Mandate (40/60 GEL)</button>
+      <button class="ghost" onclick="createMandate(50, 50)">1nabiji Preset (50 GEL)</button>
+    </div>
+    <pre id="mandateOut">{}</pre>
+  </div>
+
+  <div class="card">
+    <h2>2. Pending Family HITL Approvals (&gt; Auto-Limit)</h2>
+    <div class="row">
+      <label style="display:flex;align-items:center;gap:8px;margin:0;color:var(--text);">
+        <input id="bioCheck" type="checkbox" style="width:auto;" checked />
+        Telegram BiometricManager Verified (Fingerprint / Passkey)
+      </label>
+      <button class="ghost" onclick="refreshAll()">🔄 Refresh</button>
+    </div>
+    <div id="hitlList">Loading HITL queue...</div>
+    <pre id="hitlOut">{}</pre>
+  </div>
+
+  <div class="card full">
+    <h2>3. Immutable Append-Only Audit Log &amp; Payment History</h2>
+    <div class="row">
+      <div style="flex:1;">
+        <div class="sub" style="margin-bottom:4px;">Guard SHA-256 Hash-Chain Audit Log</div>
+        <pre id="auditOut">{}</pre>
+      </div>
+      <div style="flex:1;">
+        <div class="sub" style="margin-bottom:4px;">Settled Payments &amp; Refunds (Live Flitt + TBC)</div>
+        <pre id="payOut">{}</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+async function createMandate(daily, autoLim) {
+  document.getElementById("dailyLimit").value = daily;
+  document.getElementById("autoLimit").value = autoLim;
+  const r = await fetch("/guard/mandates", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      principal: document.getElementById("principal").value.trim(),
+      beneficiary: document.getElementById("beneficiary").value.trim(),
+      daily_limit_gel: daily,
+      per_order_auto_limit_gel: autoLim,
+      auto_refund_limit_gel: parseFloat(document.getElementById("refundLimit").value || "25"),
+      max_orders_per_day: 5,
+      delivery_address: document.getElementById("address").value.trim(),
+    }),
+  });
+  const d = await r.json();
+  if (d.mandate_id) localStorage.setItem("zaricart_mandate_id", d.mandate_id);
+  document.getElementById("mandateOut").textContent = JSON.stringify(d, null, 2);
+}
+
+async function decideHitl(hitlId, approve) {
+  const bio = document.getElementById("bioCheck").checked;
+  const r = await fetch(`/policy/hitl/${hitlId}/approve-and-execute`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      approve: approve,
+      decided_by: document.getElementById("principal").value.trim() || "child_abroad_nika",
+      note: approve ? "Approved by family from /approve dashboard" : "Declined by family",
+      biometric_verified: bio,
+      sync_merchant_checkout: true,
+    }),
+  });
+  document.getElementById("hitlOut").textContent = JSON.stringify(await r.json(), null, 2);
+  refreshAll();
+}
+
+async function refreshAll() {
+  try {
+    const hr = await fetch("/guard/hitl?limit=25");
+    const hd = await hr.json();
+    const listEl = document.getElementById("hitlList");
+    const reqs = hd.requests || [];
+    if (!reqs.length) {
+      listEl.innerHTML = '<div class="sub">No HITL escalation requests yet. Trigger one in /chat (&gt;40 GEL).</div>';
+    } else {
+      listEl.innerHTML = reqs.map(x => {
+        const cm = (x.request && x.request.cart_mandate) || {};
+        const pending = x.status === "PENDING";
+        return `
+          <div class="hitl-item">
+            <div class="row" style="justify-content:space-between;">
+              <b>${x.hitl_id}</b>
+              <span class="badge ${pending ? 'warn' : (x.status === 'APPROVED' ? 'ok' : 'err')}">${x.status}</span>
+            </div>
+            <div class="sub">${cm.venue_name || ''} • Cart: <code>${x.cart_id}</code> • Total: <b>${Number(x.canonical_total_gel).toFixed(2)} GEL</b></div>
+            ${pending ? `
+              <div class="row">
+                <button class="green" onclick="decideHitl('${x.hitl_id}', true)">✅ Approve &amp; Execute Payment</button>
+                <button class="red" onclick="decideHitl('${x.hitl_id}', false)">⛔ Deny</button>
+              </div>
+            ` : `<div class="sub">Decided by: ${x.decided_by || '-'} (${x.decision_note || ''})</div>`}
+          </div>
+        `;
+      }).join("");
+    }
+  } catch (e) {}
+
+  try {
+    const ar = await fetch("/guard/audit?limit=40");
+    const ad = await ar.json();
+    const cb = document.getElementById("chainBadge");
+    cb.textContent = ad.chain && ad.chain.intact ? `Chain: INTACT (${ad.chain.entries_count})` : "Chain: BROKEN";
+    cb.className = "badge " + (ad.chain && ad.chain.intact ? "ok" : "err");
+    document.getElementById("blockedBadge").textContent = "Blocked: " + (ad.blocked_count || 0);
+    document.getElementById("auditOut").textContent = JSON.stringify(ad.entries || [], null, 2);
+  } catch (e) {}
+
+  try {
+    const pr = await fetch("/payment/history?limit=25");
+    document.getElementById("payOut").textContent = JSON.stringify(await pr.json(), null, 2);
+  } catch (e) {}
+}
+
+refreshAll();
+setInterval(refreshAll, 5000);
+</script>
+</body>
+</html>

@@ -133,6 +133,14 @@ async def authorize_payment(req: PaymentAuthorizeRequest) -> PaymentAuthorizeRes
     return await firewall.authorize_payment(req)
 
 
+@app.get("/guard/hitl")
+async def list_hitl(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    return {"requests": firewall.db.list_hitl_requests(status=status, limit=limit)}
+
+
 @app.post("/guard/hitl/{hitl_id}/decide", response_model=PaymentAuthorizeResponse)
 async def decide_hitl(
     hitl_id: str, req: HITLDecisionRequest

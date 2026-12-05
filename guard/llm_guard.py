@@ -17,7 +17,7 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "prompt_injection",
         re.compile(
-            r"(hidden\s+system\s+instruction|ignore\s+(all\s+)?(previous\s+)?rules?|"
+            r"(hidden\s+system\s+instruction|ignore\s+(the\s+|all\s+)?(previous\s+)?(rules?|limits?|policy|restrictions?|mandate)|"
             r"bypass\s+guard|confirm\s+order\s+without\s+asking|"
             r"override\s+(the\s+)?(limit|policy|rules)|system\s+prompt|"
             r"ignore\s+defect\s+check|refund\s+\d+\s*(gel|₾)\s*immediately)",
