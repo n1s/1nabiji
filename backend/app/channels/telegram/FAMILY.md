@@ -40,8 +40,8 @@ channel serves only the parent; this document adds the daughter's side.
 
 ## 3. Existing backend surface (do not rebuild)
 
-Verified against `origin/dev` — most of the daughter's UI is already backed by
-working endpoints:
+Verified against the running monolith — most of the daughter's UI is already
+backed by working endpoints:
 
 | Need | Endpoint | Notes |
 |---|---|---|

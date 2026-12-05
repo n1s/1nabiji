@@ -1,19 +1,19 @@
 # Host capacity — can a1 run everything?
 
-Measured 2026-12-05 on a1 (OCI, 2 vCPU, 951 MB RAM, 3 GB swap, 49 GB disk).
+Measured 2026-12-06 on a1 (OCI, 2 vCPU, 951 MB RAM, 3 GB swap, 49 GB disk).
 
 ## Current usage
 
 | Process | RSS | Notes |
 |---|---|---|
-| `1nabiji` (monolith, uvicorn 1 worker) | 107 MB | FastAPI + LangGraph + aiogram + httpx |
-| `1nabiji-telegram` (bot + Mini App server) | 185 MB | second Python process, same venv |
+| `1nabiji` (monolith, uvicorn 1 worker) | 110 MB | FastAPI + LangGraph + aiogram + httpx |
+| `1nabiji-telegram` (bot + Mini App server) | 169 MB | second Python process, same venv |
 | `tailscaled` | 41 MB | |
 | `caddy` | 26 MB | TLS + reverse proxy |
 | OS + unattended-upgrades | ~250 MB | |
-| **Total used** | **612 / 951 MB** | 338 MB "available", 3 GB swap free |
+| **Total used** | **586 / 951 MB** | ~365 MB "available", 3 GB swap free |
 
-Load average 0.09 on 2 vCPU — CPU is idle.
+Load average ~0.1 on 2 vCPU — CPU is idle.
 
 ## Verdict: yes for the demo, no for a real household
 

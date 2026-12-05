@@ -7,7 +7,9 @@ Directions covered: 01 Mandates & Human Control, 02 Agent Security, 03 Agent-Rea
 
 > **Naming note:** "1nabiji" is a demo store name, a playful "one step closer" nod to the Georgian grocery chain 2 Nabiji. It is **not** affiliated with, endorsed by, or connected to 2 Nabiji. The catalog is a scraped snapshot used only for demonstration.
 
-`TODO` markers must be replaced before submission.
+Facts in this document are verified against the repository and the live
+deployment (`dev.heybatumi.com`). Anything still marked `TODO` is genuinely not
+decided yet.
 
 ---
 
@@ -60,13 +62,21 @@ flowchart LR
 ### Repository layout
 
 ```
-app/
-  store/     # SQLite catalog + MCP/JSON tools
-  policy/    # mandate, firewall, approvals, audit log
-  payment/   # sandbox adapter + mock fallback + callback handler
-  agent/     # Georgian LLM agent with tool calling
-  ui/        # /chat and /approve pages
-tests/       # unit tests + red-team suite
+backend/            # services + monolith
+  guard/            # Agent Firewall: AP2 mandates, FX, audit, HITL
+  merchant/         # Wolt + 2Nabiji catalog, UCP, MCP, x402
+  payment/          # Flitt (GEL) + TBC sandbox rail
+  agent/            # LangGraph dual-LLM planner + vision
+  solana_rail/      # Devnet USDC, x402, 2-of-3 multisig escrow
+  app/              # thin contract facades + channels + voice + security
+    main.py         # the monolith (port 8000)
+    security.py     # password login + per-IP rate limit
+contracts/          # shared pydantic API models (single source of truth)
+client/             # static only, no secrets
+  ui/               # / parent chat · /family dashboard · /login
+  mini-apps/telegram/  # BiometricManager approval sheet
+tests/              # unit + red-team + stage suites
+scripts/deploy.sh   # the only deploy path (ships origin/master)
 ```
 
 ## 4. Mandates and human control
@@ -112,26 +122,36 @@ The firewall lives in the policy module, outside the agent:
 | 4 | Alcohol or tobacco requested | Blocked by mandate |
 | 5 | Tampered or expired mandate | Blocked |
 
-Results: `TODO` (e.g. "X of Y attacks blocked"). Note: injected product text in the demo is planted by us for testing.
+Results: **all five PRD attack scenarios are covered by automated tests**
+(`backend/guard/tests/test_guard.py` — attacks #1, #3, #4, #5, #7, #8) plus a
+dedicated biometric-gate suite (`tests/redteam/test_biometric_gate.py`).
+Injected product text in the demo is planted by us for testing.
 
 ## 6. Payments and standards
 
-- **Standard emulated:** AP2-style signed mandates and payment intents (user-delegated authority with verifiable approval). This is an emulation of the concepts, not a full AP2 implementation. `TODO`: state exactly what is implemented.
+- **Standard emulated:** AP2-style signed mandates and payment intents
+  (user-delegated authority with verifiable approval). What is real: Ed25519
+  signed mandates, single-use payment tokens issued only by the Guard, cart-hash
+  re-verification, HITL approval with a server-verified biometric assertion.
+  What is emulated: the AP2 wire format itself — this is not an interoperable
+  AP2 implementation.
 - **Merchant interface:** MCP/JSON tools `search_products`, `get_product`, `create_cart`, `get_order_status`.
-- **Gateway:** `TODO` TBC or Flitt sandbox, with a mock provider behind the same interface.
+- **Gateway:** Flitt GEL sandbox is the default (`PAYMENT_PROVIDER=flitt`,
+  merchant `1549901`), TBC OAuth sandbox is wired alongside, and a `mock`
+  provider sits behind the same interface for offline demos.
 - **Flows covered:** successful payment, declined payment, callback with status re-verification (we re-query the status instead of trusting the callback alone), refund.
 
 ## 7. What is real and what is mock
 
 | Part | Status |
 |---|---|
-| Product catalog | Real data, scraped snapshot (`TODO` date) |
+| Product catalog | Real data, scraped 2026-12-05 — 937 items in `backend/merchant/cache.json` |
 | 1nabiji store, orders, stock | **Mock**, built by us |
 | Real store ordering and delivery | Not integrated |
 | Payments | **Sandbox only**, no real money or card data |
 | Mandates and AP2-style protocol | Emulated |
 | LLM agent and firewall | Real, running code |
-| Voice (STT/TTS) | `TODO` real ElevenLabs Georgian APIs, state delivery route (browser/WebRTC or phone) |
+| Voice (STT/TTS) | **Real**: Groq Whisper STT + ElevenLabs `eleven_v4` Georgian TTS over HTTP streaming. Delivery route: browser (mic + `<audio>`), not phone |
 | Delivery, refund settlement | Simulated |
 
 ## 8. How AI is used
@@ -141,7 +161,10 @@ Results: `TODO` (e.g. "X of Y attacks blocked"). Note: injected product text in 
 - It handles misheard items, out-of-stock products, declined payments, and unanswered approvals without scripted flows.
 - Speech-to-text and text-to-speech in Georgian are added in the voice phase.
 
-Models: `TODO`.
+Models: planner/quarantine/guard run `qwen/qwen3.8-27b` through an
+OpenAI-compatible endpoint (Groq by default), switchable to a local Qwen3 with
+`LLM_PROFILE=local_qwen3`; vision uses the same router; STT is
+`whisper-large-v3-turbo`; Georgian TTS is `eleven_v4_turbo`.
 
 ## 9. Demo scenarios
 
@@ -153,24 +176,37 @@ Models: `TODO`.
 
 ## 10. Tech stack
 
-- Python, FastAPI, SQLite (`TODO` confirm)
-- LLM with tool calling (`TODO`)
-- MCP/JSON tool interface for the store
-- TBC/Flitt sandbox (`TODO`)
-- Simple HTML/JS frontend
-- ElevenLabs STT/TTS for Georgian (voice phase, `TODO`)
+- **Python 3.11+, FastAPI, SQLite** — one uvicorn process, no Docker
+- **LLM**: OpenAI-compatible router (Groq `qwen/qwen3.8-27b` by default) with a
+  1-line switch to a local Qwen3 via `LLM_PROFILE=local_qwen3`; deterministic
+  fallback when no key is configured
+- **Store interface**: MCP JSON-RPC 2.0 (`POST /mcp`) + UCP + x402 V2
+- **Payments**: live Flitt GEL sandbox (merchant `1549901`) + TBC OAuth sandbox;
+  Solana Devnet USDC rail with SPL Approve / Emergency Freeze
+- **Voice**: Groq Whisper (STT) + ElevenLabs `eleven_v4` (Georgian TTS),
+  switchable per request via `VOICE_STT_PROVIDER` / `VOICE_TTS_PROVIDER`
+- **Frontend**: plain HTML + ES modules, no build step, no framework
+- **Access control**: password login (`FRONT_PASS`) + per-IP rate limit
+- **Deploy**: Caddy + systemd on a 2 vCPU / 951 MB VPS
 
 ## 11. Setup and run
 
 ```bash
-git clone <repo-url>
-cd <repo>
-cp .env.example .env
-# TODO: install and run commands, e.g.
-pip install -r requirements.txt
-python -m app.store.seed      # load scraped catalog
-uvicorn app.main:app --reload
+git clone git@github.com:n1s/1nabiji.git
+cd 1nabiji
+cp .env.example .env          # fill FRONT_PASS, OPENAI_API_KEY, ELEVENLABS_*
+uv sync                       # creates .venv from uv.lock
+
+# run the monolith (the split tree needs both paths on PYTHONPATH)
+PYTHONPATH=backend:contracts uv run uvicorn app.main:app --port 8000
+
+# tests
+uv run pytest tests backend/guard/tests backend/merchant/tests backend/payment/tests -q
 ```
+
+Open <http://127.0.0.1:8000/> (parent chat), `/family` (limits, approvals,
+history), `/dev` (console index). With `FRONT_PASS` set you get the password
+page first; leave it empty for frictionless local dev.
 
 Environment variables are documented in [`.env.example`](.env.example); copy it to `.env` and fill in the blanks:
 
@@ -193,20 +229,28 @@ Only sandbox credentials are used. `.env` is git-ignored — never commit keys.
 - The scraped catalog can become stale, so checkout re-validates price and stock.
 - Georgian speech recognition may struggle with dialect, noise, and numbers, so read-back confirmation is required.
 - Voice is weak authentication. Money movement relies on mandates and family approval, not on the caller's voice.
-- Call transcripts are sensitive. Users must be informed and consent. Retention policy: `TODO`.
+- Call transcripts are sensitive. Users must be informed and consent.
+  **Retention: not implemented** — nothing persists transcripts today, so the
+  policy is still open.
 
 ## 13. Roadmap
 
-- Voice over browser/WebRTC, then real phone (SIP) integration
-- Native or passkey-based family approval
-- Multiple stores and price comparison
+Done since the first draft: browser voice (STT + Georgian TTS), password-gated
+deployment, mandate editing in place, biometric enforcement above the auto limit,
+Telegram approval channel, bilingual replies (ka/en).
+
+Still open:
+
+- Real phone (SIP) integration — voice is browser-only today
+- Passkey / native family approval instead of the demo biometric flow
+- Transcript persistence + retention policy (currently nothing is stored)
 - Delivery inspection and automatic dispute packages
 - Official merchant integration
 
 ## 14. Team
 
-`TODO`
+See the GAIA 2026 submission.
 
 ## 15. License
 
-`TODO`
+Not decided — see the repository owner.

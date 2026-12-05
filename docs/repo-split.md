@@ -1,5 +1,11 @@
 # Repo split — client vs backend
 
+> **Status: executed (option C).** The repo is now `backend/` + `contracts/` +
+> `client/`, and worktrees were consolidated into a single checkout at
+> `~/git/1nabiji`. This document is kept as the rationale and as the migration
+> recipe for options A (two repos) and B (three repos) if they are ever needed.
+> Statements below that say "today" describe the state *before* the split.
+
 How to cut this monolith into repositories that can be worked on (and shipped)
 independently, without breaking the invariants that make the demo safe.
 
@@ -88,12 +94,12 @@ demo.
 
 ## 3. The contract is the API — make it explicit
 
-Today `app/contracts/schemas.py` is imported directly by `app/policy` and
-`app/store`. Across repos that becomes a real dependency, so:
+Before the split, `app/contracts/schemas.py` was imported directly by `app/policy`
+and `app/store` (now `contracts/app_contracts/schemas.py`). Across repos that becomes a real dependency, so:
 
 1. Extract it to `contracts/` (a plain package, no FastAPI imports).
 2. Publish the **OpenAPI** the facades already generate (`/openapi.json` from
-   `app/main.py`) as the client's source of truth.
+   `backend/app/main.py`) as the client's source of truth.
 3. Add `CONTRACT_VERSION` (semver). Client declares which it targets; the
    backend rejects a mismatch at `/api/version` with a clear error.
 4. Generate the client's TypeScript types from that OpenAPI

@@ -47,34 +47,38 @@ cp .env ../1nabiji-<topic>/.env && (cd ../1nabiji-<topic> && uv sync)
 If two branches must touch one file, the second rebases on the first after it
 merges — never hand-merge long-lived duplicates.
 
-## Porting from the superseded branches
+## Ported from the deleted branches
 
-The pre-dev branches contain material worth keeping; port it **file by file**,
-never by merging the branches:
+The pre-dev branches (`voice`, `telegram`) were fully ported and then deleted.
+Nothing is left to migrate; this is the record of where their content lives:
 
-| From | File | Into | Why |
-|---|---|---|---|
-| `voice` | `app/voice/README.md` §Live-verified | `app/voice/README.md` | real protocol facts: `/realtime` WS path, `input_audio_chunk` wire format, realtime-STT-exempt-from-abuse-gate finding |
-| `voice` | `app/voice/VOICE.md` | `app/voice/VOICE.md` | voice PRD (constraints + AC) |
-| `voice` | `app/ui/static/voice.js` | `app/ui/static/` | mic loop: committed transcripts, auto-resume, degrade-to-text |
-| `telegram` | `app/channels/telegram/{bridge,handlers,fsm,settings}.py` + `TELEGRAM.md` | same paths on `telegram-shopping` | shopping conversation channel; must be rewritten as an adapter over `agent_main.agent_chat` |
+| Content | Now at |
+|---|---|
+| Voice PRD (constraints, endpoints, acceptance criteria) | `backend/app/voice/VOICE.md` |
+| Voice protocol facts (`/realtime` WS path, `input_audio_chunk` wire format, free-tier abuse-gate asymmetry) | `backend/app/voice/README.md` |
+| Mic loop (committed transcripts, auto-resume, degrade-to-text) | `client/ui/static/voice.js` |
+| Telegram shopping-channel PRD | `backend/app/channels/telegram/TELEGRAM.md` |
+| Telegram approval sheet (BiometricManager) | `client/mini-apps/telegram/index.html` |
 
 ## Known environment state
 
-- `.env` in `~/git/1nabiji-dev` comes from `/home/n1/Downloads/env` plus the
-  voice block. It is gitignored; each worktree needs its own copy.
-- `ELEVENLABS_API_KEY` is set, but **TTS still returns 401
-  `detected_unusual_activity`** from this machine (VPN/datacenter IP abuse gate).
-  Realtime STT WebSocket is exempt and works. Fix: non-VPN egress, paid plan,
-  or ask ElevenLabs support to clear the flag. See `app/voice/README.md`.
-- `OPENAI_API_KEY` (Groq) is configured, so `VOICE_STT_PROVIDER=auto` resolves
-  to `groq_whisper` for STT and `elevenlabs` for TTS.
+- `.env` lives at the repo root (`~/git/1nabiji/.env`) and is gitignored. It must
+  contain `FRONT_PASS` + `BASIC_AUTH_USER` for the access guard, `OPENAI_API_KEY`
+  (Groq) for the LLM, and `ELEVENLABS_API_KEY` for Georgian TTS.
+- `ELEVENLABS_API_KEY` is set but **TTS returns 401 `detected_unusual_activity`**
+  from this machine (VPN/datacenter IP abuse gate). Realtime STT WebSocket is
+  exempt and works. Fix: non-VPN egress, a paid plan, or ask ElevenLabs support to
+  clear the flag. See `backend/app/voice/README.md`.
+- `OPENAI_API_KEY` (Groq) is configured, so `VOICE_STT_PROVIDER=auto` resolves to
+  `groq_whisper` for STT and `elevenlabs` for TTS.
 
-## Before merging to `dev`
+## Before merging to `master`
 
 ```bash
-cd ~/git/1nabiji-dev && uv run pytest tests backend/guard/tests backend/merchant/tests backend/payment/tests -q
+cd ~/git/1nabiji
+uv run pytest tests backend/guard/tests backend/merchant/tests backend/payment/tests -q
 git fetch origin && git rebase origin/master   # keep the branch linear
+./scripts/deploy.sh                            # ships origin/master
 ```
 
 ## Deployment hazard: stale pre-split copies

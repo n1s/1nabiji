@@ -3,9 +3,9 @@
 Spec: [`VOICE.md`](VOICE.md) (normative). PRD: [`PRD.md`](/PRD.md) wins on
 any conflict. This file is the *how*.
 
-**Reconciled onto `origin/dev`** (branch `telegram-shopping`). The dev branch
-already had a voice gateway (`service.py` = Groq Whisper + ElevenLabs). We kept
-that surface and added a provider layer so both drivers coexist:
+**Built on the upstream voice gateway** (`service.py` = Groq Whisper +
+ElevenLabs). We kept that surface and added a provider layer so both drivers
+coexist:
 
 ```
 app/voice/providers.py   VoiceProvider protocol

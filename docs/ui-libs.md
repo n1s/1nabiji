@@ -12,9 +12,10 @@ we would add if forced, and the exact trigger for each addition.
 
 | Need | Choice | Why |
 |---|---|---|
-| Layout, forms, chat | **Plain HTML + CSS** (`client/ui/*.html`) | one file each, no build step, works on a phone browser and inside a Telegram WebApp |
+| Layout, forms, chat | **Plain HTML + CSS** (`client/ui/{index,family,login,chat,approve}.html` + `static/app.css`) | one file per screen, no build step, works in a phone browser and inside a Telegram WebApp |
 | Chat behaviour | **Vanilla JS** (≈450 lines in `chat.html`) | fetch + DOM; no reactivity needed for a linear conversation |
-| Voice | `client/ui/static/voice.js` + `MediaRecorder` + `WebSocket` | browser APIs only; no bundler |
+| Voice | `client/ui/static/voice.js` (Scribe WS) + `/api/voice/tts/stream` | browser APIs only; no bundler |
+| Shared API layer | `client/ui/static/api.js` | one place for endpoints; returns `{ok,status,data,error}` instead of throwing |
 | Telegram Mini Apps | **Telegram WebApp JS** (`telegram-web-app.js`) + `BiometricManager` | required by the platform; ~10 KB from Telegram's CDN |
 | Icons / status | Emoji + inline SVG | zero deps |
 | Fonts | system stack | no webfont request on a 3G phone |
@@ -61,4 +62,6 @@ The parent is elderly; this matters more than any library choice:
 | Date | Decision | Reason |
 |---|---|---|
 | 2026-12-05 | No UI framework in `client/ui` | PRD constraint; 3 screens; no build step keeps the demo deployable as static files |
+| 2026-12-06 | Five screens now (chat, family, login, legacy chat, legacy approve) and still no framework | plain HTML has held up; a build step would have cost more than it saved |
+| 2026-12-06 | Telegram Mini App rewritten as a payment approval sheet, CSS-only animation | no images, no JS animation library; theme adopted from `themeParams` |
 | 2026-12-05 | Mini Apps stay hand-written HTML | one form each; revisit with Vite if a third appears |
