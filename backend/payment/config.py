@@ -6,7 +6,10 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 PAYMENT_DIR = Path(__file__).resolve().parent
-ROOT_DIR = PAYMENT_DIR.parent
+ROOT_DIR = next(
+    (p for p in PAYMENT_DIR.parents if (p / ".env").exists()),
+    PAYMENT_DIR.parents[1] if len(PAYMENT_DIR.parents) > 1 else PAYMENT_DIR.parent,
+)
 load_dotenv(ROOT_DIR / ".env", override=False)
 
 
