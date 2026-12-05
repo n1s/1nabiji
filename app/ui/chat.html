@@ -255,7 +255,8 @@
 
 <script>
 let sessionId = "senior_" + Math.random().toString(36).slice(2, 8);
-let lastReplyKa = "";
+let lastReplyText = "";
+let lastReplyLang = "ka";
 let lastBasket = null;
 let mediaRec = null;
 let audioChunks = [];
@@ -423,7 +424,7 @@ function renderBasket(data) {
 
 async function sendMessage(confirmIntent) {
   const inp = document.getElementById("chatInput");
-  const msg = confirmIntent ? "დიახ" : inp.value.trim();
+  const msg = confirmIntent ? (lastReplyLang === "en" ? "yes" : "დიახ") : inp.value.trim();
   if (!msg) return;
   if (!confirmIntent) inp.value = "";
   appendMsg("user", msg);
@@ -444,7 +445,9 @@ async function sendMessage(confirmIntent) {
     body: JSON.stringify(payload),
   });
   const data = await r.json();
-  lastReplyKa = data.reply_ka || data.reply_en || "";
+  lastReplyLang = data.language || "ka";
+  const replyText = (lastReplyLang === "en" ? (data.reply_en || data.reply_ka) : (data.reply_ka || data.reply_en)) || "";
+  lastReplyText = replyText;
   const metaParts = [
     `model: ${data.model}`,
     data.policy_decision ? `policy: ${data.policy_decision}` : null,
@@ -452,7 +455,7 @@ async function sendMessage(confirmIntent) {
     data.solana_explorer_url ? `<a href="${data.solana_explorer_url}" target="_blank" style="color:#86efac;font-weight:700;">Solana Explorer ↗</a>` : null,
     data.quarantine_flagged_count ? `quarantine_blocked: ${data.quarantine_flagged_count}` : null,
   ].filter(Boolean).join(" • ");
-  appendMsg("agent", lastReplyKa + (data.reply_en && data.reply_en !== lastReplyKa ? `\n(${data.reply_en})` : ""), metaParts);
+  appendMsg("agent", replyText, metaParts);
   renderBasket(data);
   refreshSolanaBadge();
 }
@@ -476,9 +479,9 @@ function resetSession() {
 }
 
 function speakLast() {
-  if (!lastReplyKa || !("speechSynthesis" in window)) return;
-  const u = new SpeechSynthesisUtterance(lastReplyKa);
-  u.lang = "ka-GE";
+  if (!lastReplyText || !("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(lastReplyText);
+  u.lang = lastReplyLang === "en" ? "en-US" : (lastReplyLang === "ru" ? "ru-RU" : "ka-GE");
   window.speechSynthesis.speak(u);
 }
 

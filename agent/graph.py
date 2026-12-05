@@ -371,14 +371,11 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                 "model": used_model,
             }
 
-        readback_ka, readback_en = planner._format_readback(st.pending_basket)
-        if price_ka:
-            readback_ka = f"💡 {price_ka}.\n{readback_ka}"
-        if price_en:
-            readback_en = f"{price_en}.\n{readback_en}"
-        if substitutions:
-            readback_ka += f" (შემცვლელი: {', '.join(substitutions)})"
-            readback_en += f" (Substituted: {', '.join(substitutions)})"
+        unit_sizes = {
+            ln.item_id: (st.last_safe_products[ln.item_id].unit_size if ln.item_id in st.last_safe_products else None)
+            for ln in st.pending_basket.lines
+        }
+        readback_ka, readback_en = planner._format_readback(st.pending_basket, unit_sizes=unit_sizes)
         if llm_reply_text and used_llm:
             st.history.append({"role": "user", "content": req.message})
             st.history.append({"role": "assistant", "content": llm_reply_text})

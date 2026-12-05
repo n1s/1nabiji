@@ -349,6 +349,56 @@ def test_monolith_ui_routes_health_and_one_line_model_switch(monolith_client: Te
     assert sw_back.json()["llm_profile"] == "cloud"
 
 
+def test_concise_voice_readback_strips_barcodes_and_formats_measures():
+    from agent.models import BasketLineSummary, BasketSummary
+
+    clean_ka = ShoppingPlannerAgent._clean_product_label(
+        "4860111950016 / ბებოს ლავაში პური 400", lang="ka"
+    )
+    clean_en = ShoppingPlannerAgent._clean_product_label(
+        "4860111950016 / Grandma's lavash bread 400", lang="en"
+    )
+    assert "4860111950016" not in clean_ka
+    assert clean_ka == "ბებოს ლავაში პური 400გ"
+    assert clean_en == "Grandma's lavash bread 400g"
+
+    milk_en = ShoppingPlannerAgent._clean_product_label(
+        "Sante milk 2.5% 1l/4860051007092", lang="en"
+    )
+    assert "4860051007092" not in milk_en
+    assert milk_en == "Sante milk 2.5% 1L"
+
+    basket = BasketSummary(
+        cart_id="c_test",
+        cart_hash="h_test",
+        merchant_id="carrefour_ge",
+        venue_slug="carrefour-mtatsminda",
+        venue_name="Carrefour Mtatsminda",
+        subtotal_gel=2.55,
+        delivery_fee_gel=2.99,
+        total_gel=5.54,
+        delivery_address="Tbilisi, Rustaveli Ave 12",
+        lines=[
+            BasketLineSummary(
+                item_id="i1",
+                name_ka="4860111950016 / ბებოს ლავაში პური 400",
+                name_en="4860111950016 / Grandma's lavash bread 400",
+                quantity=1,
+                unit_price_gel=2.55,
+                line_total_gel=2.55,
+                merchant_id="carrefour_ge",
+                venue_slug="carrefour-mtatsminda",
+            )
+        ],
+    )
+    ka, en = ShoppingPlannerAgent._format_readback(basket)
+    assert "4860111950016" not in ka and "Rustaveli" not in ka
+    assert "4860111950016" not in en and "Rustaveli" not in en
+    assert ka == "Carrefour Mtatsminda: ბებოს ლავაში პური 400გ x1 — 2.55 ₾, მიტანა 2.99 ₾. დავადასტურო?"
+    assert en == "Carrefour Mtatsminda: Grandma's lavash bread 400g x1 — 2.55 GEL, delivery 2.99 GEL. Approve?"
+
+
+
 def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     # Create mandate via Guard
     m_resp = monolith_client.post(

@@ -387,27 +387,87 @@ class ShoppingPlannerAgent:
         )
 
     @staticmethod
-    def _format_readback(basket: BasketSummary) -> tuple[str, str]:
+    def _clean_product_label(raw_name: str, *, unit_size: str | None = None, lang: str = "ka") -> str:
+        text = (raw_name or "").strip()
+        if not text:
+            return ""
+        # Strip barcode tokens like "4860111950016 / " or "/4860051007092"
+        parts = [p.strip() for p in text.split("/") if p.strip()]
+        clean_parts: list[str] = []
+        for p in parts:
+            # Remove standalone 8-14 digit EAN/UPC codes
+            p2 = re.sub(r"\b\d{8,14}\b", "", p).strip(" -–|,/")
+            if p2:
+                clean_parts.append(p2)
+        if clean_parts:
+            if len(clean_parts) > 1:
+                if lang == "ka":
+                    ka_parts = [p for p in clean_parts if _KA_CHARS.search(p)]
+                    text = ka_parts[0] if ka_parts else clean_parts[0]
+                else:
+                    non_ka = [p for p in clean_parts if not _KA_CHARS.search(p)]
+                    text = non_ka[0] if non_ka else clean_parts[0]
+            else:
+                text = clean_parts[0]
+        else:
+            text = re.sub(r"\b\d{8,14}\b", "", text).strip(" -–|,/")
+
+        text = re.sub(r"\s{2,}", " ", text).strip()
+
+        # Normalize unit markers (e.g. trailing bare weight like "პური 400" -> "პური 400გ" / "bread 400g")
+        if unit_size and unit_size.lower() not in text.lower():
+            text = f"{text} {unit_size}"
+        elif re.search(r"(?:^|\s)(\d{2,4})$", text) and "%" not in text:
+            m = re.search(r"(\d{2,4})$", text)
+            if m and 50 <= int(m.group(1)) <= 2000:
+                suffix = "გ" if lang == "ka" else "g"
+                text = f"{text}{suffix}"
+
+        # Tidy "1l" -> "1L" / "1ლ"
+        if lang == "ka":
+            text = re.sub(r"(\d)\s*[lL]\b", r"\1ლ", text)
+            text = re.sub(r"(\d)\s*g\b", r"\1გ", text, flags=re.IGNORECASE)
+        else:
+            text = re.sub(r"(\d)\s*l\b", r"\1L", text)
+        return text
+
+    @staticmethod
+    def _format_readback(
+        basket: BasketSummary,
+        unit_sizes: dict[str, str | None] | None = None,
+    ) -> tuple[str, str]:
+        sizes = unit_sizes or {}
         parts_ka = [
-            f"{ln.name_ka or ln.name_en} x{ln.quantity} ({ln.line_total_gel:.2f} ₾)"
+            f"{ShoppingPlannerAgent._clean_product_label(ln.name_ka or ln.name_en, unit_size=sizes.get(ln.item_id), lang='ka')} x{ln.quantity}"
             for ln in basket.lines
         ]
         parts_en = [
-            f"{ln.name_en or ln.name_ka} x{ln.quantity} ({ln.line_total_gel:.2f} GEL)"
+            f"{ShoppingPlannerAgent._clean_product_label(ln.name_en or ln.name_ka, unit_size=sizes.get(ln.item_id), lang='en')} x{ln.quantity}"
             for ln in basket.lines
         ]
-        ka = (
-            f"მოგიმზადეთ კალათა მაღაზიიდან {basket.venue_name}: "
-            f"{', '.join(parts_ka)}. მიტანა: {basket.delivery_fee_gel:.2f} ₾. "
-            f"სულ: {basket.total_gel:.2f} ₾ (მისამართი: {basket.delivery_address}). "
-            f"გთხოვთ დაადასტუროთ გადახდა — თქვით «დიახ»."
-        )
-        en = (
-            f"Prepared basket from {basket.venue_name}: "
-            f"{', '.join(parts_en)}. Delivery: {basket.delivery_fee_gel:.2f} GEL. "
-            f"Total: {basket.total_gel:.2f} GEL ({basket.delivery_address}). "
-            f"Please confirm to submit payment intent ('yes' / 'დიახ')."
-        )
+        food_label_ka = f"{basket.subtotal_gel:.2f} ₾"
+        food_label_en = f"{basket.subtotal_gel:.2f} GEL"
+        deliv_label_ka = f"{basket.delivery_fee_gel:.2f} ₾"
+        deliv_label_en = f"{basket.delivery_fee_gel:.2f} GEL"
+
+        if len(basket.lines) == 1:
+            ka = (
+                f"{basket.venue_name}: {parts_ka[0]} — {food_label_ka}, "
+                f"მიტანა {deliv_label_ka}. დავადასტურო?"
+            )
+            en = (
+                f"{basket.venue_name}: {parts_en[0]} — {food_label_en}, "
+                f"delivery {deliv_label_en}. Approve?"
+            )
+        else:
+            ka = (
+                f"{basket.venue_name}: {', '.join(parts_ka)} — "
+                f"საკვები {food_label_ka}, მიტანა {deliv_label_ka}. დავადასტურო?"
+            )
+            en = (
+                f"{basket.venue_name}: {', '.join(parts_en)} — "
+                f"food {food_label_en}, delivery {deliv_label_en}. Approve?"
+            )
         return ka, en
 
     @staticmethod
@@ -432,68 +492,32 @@ class ShoppingPlannerAgent:
         if decision == "APPROVED":
             if pay_status == "Succeeded":
                 if payment_rail == "solana_x402_escrow":
-                    usdc_str = f"{float(amount_usdc):.4f}" if amount_usdc is not None else "?"
-                    ka = (
-                        f"✅ შეკვეთა დადასტურდა და გადახდილია Solana USDC-ით (x402)! "
-                        f"თანხა: {basket.total_gel:.2f} ₾ ({usdc_str} USDC). "
-                        f"Solana TX: {solana_tx_sig or pay_id}."
-                    )
-                    en = (
-                        f"Order approved by Guard and paid via Solana Devnet x402 "
-                        f"({basket.total_gel:.2f} GEL = {usdc_str} USDC). "
-                        f"TX: {solana_tx_sig or pay_id}."
-                    )
+                    usdc_str = f"{float(amount_usdc):.2f}" if amount_usdc is not None else "?"
+                    ka = f"✅ გადახდილია: {basket.total_gel:.2f} ₾ ({usdc_str} USDC, Solana)."
+                    en = f"✅ Paid: {basket.total_gel:.2f} GEL ({usdc_str} USDC via Solana)."
                 else:
-                    ka = (
-                        f"✅ შეკვეთა დადასტურდა და გადახდილია! თანხა: {basket.total_gel:.2f} ₾. "
-                        f"გადახდის ID: {pay_id}."
-                    )
-                    en = (
-                        f"Order approved by Guard and paid ({basket.total_gel:.2f} GEL). "
-                        f"Payment ID: {pay_id}."
-                    )
+                    ka = f"✅ გადახდილია: {basket.total_gel:.2f} ₾."
+                    en = f"✅ Paid: {basket.total_gel:.2f} GEL."
             elif pay_status == "Processing" and checkout_url:
-                ka = (
-                    f"⏳ Guard-მა დაადასტურა ({basket.total_gel:.2f} ₾). "
-                    f"გადახდის დასასრულებლად გახსენით Flitt ბმული."
-                )
-                en = f"Guard approved ({basket.total_gel:.2f} GEL). Complete checkout via Flitt URL."
+                ka = f"⏳ დადასტურდა ({basket.total_gel:.2f} ₾). დაასრულეთ გადახდა ბმულით."
+                en = f"⏳ Approved ({basket.total_gel:.2f} GEL). Complete checkout via link."
             elif pay_status == "Failed":
                 err_code = pay.get("bank_error_code") or "bank_declined"
-                hint = pay.get("recovery_hint") or err_code
                 if payment_rail == "solana_x402_escrow":
-                    ka = (
-                        f"⚠️ Guard-მა დაადასტურა, მაგრამ Solana x402 გადახდა ვერ შესრულდა ({err_code}). "
-                        f"USDC არ ჩამოჭრილა — {hint}"
-                    )
-                    en = (
-                        f"Guard approved, but Solana x402 execution failed ({err_code}). "
-                        f"No USDC charged — {hint}"
-                    )
+                    ka = f"⚠️ Solana გადახდა ვერ შესრულდა ({err_code})."
+                    en = f"⚠️ Solana payment failed ({err_code})."
                 else:
-                    ka = (
-                        f"⚠️ Guard-მა დაადასტურა, მაგრამ ბანკმა გადახდა უარყო ({err_code}). "
-                        f"თანხა არ ჩამოჭრილა — {hint}"
-                    )
-                    en = (
-                        f"Guard approved, but bank declined payment ({err_code}). "
-                        f"No funds charged — {hint}"
-                    )
+                    ka = f"⚠️ ბანკმა გადახდა უარყო ({err_code})."
+                    en = f"⚠️ Bank declined payment ({err_code})."
             else:
-                ka = f"✅ პოლიტიკამ დაამტკიცა შეკვეთა ({basket.total_gel:.2f} ₾)."
-                en = f"Policy approved order ({basket.total_gel:.2f} GEL)."
+                ka = f"✅ შეკვეთა დადასტურდა ({basket.total_gel:.2f} ₾)."
+                en = f"✅ Order approved ({basket.total_gel:.2f} GEL)."
         elif decision == "HITL_REQUIRED":
-            ka = (
-                f"🟡 თანხა ({basket.total_gel:.2f} ₾) აღემატება ავტო-ლიმიტს. "
-                f"მოთხოვნა #{hitl_id} გაეგზავნა ოჯახის წევრს დასადასტურებად (/approve)."
-            )
-            en = (
-                f"Order total {basket.total_gel:.2f} GEL exceeds auto-limit. "
-                f"Escalated to family approval (/approve) as {hitl_id}."
-            )
+            ka = f"🟡 {basket.total_gel:.2f} ₾ > ლიმიტი. გაეგზავნა ოჯახს (/approve)."
+            en = f"🟡 {basket.total_gel:.2f} GEL exceeds limit. Sent to family (/approve)."
         else:
-            ka = f"🛡️ უსაფრთხოების ფარმა (Guard) შეკვეთა დაბლოკა: {reason}"
-            en = f"Blocked by Guard Firewall: {reason}"
+            ka = f"🛡️ დაბლოკილია (Guard): {reason}"
+            en = f"🛡️ Blocked by Guard: {reason}"
 
         meta = {
             "decision": decision,
@@ -613,7 +637,11 @@ class ShoppingPlannerAgent:
             cm = cart_resp["cart_mandate"]
             basket = self._basket_from_cart_mandate(cm)
             st.pending_basket = basket
-            ka, en = self._format_readback(basket)
+            unit_sizes = {
+                ln.item_id: (st.last_safe_products[ln.item_id].unit_size if ln.item_id in st.last_safe_products else None)
+                for ln in basket.lines
+            }
+            ka, en = self._format_readback(basket, unit_sizes=unit_sizes)
             return {
                 "cart_id": basket.cart_id,
                 "cart_hash": basket.cart_hash,
