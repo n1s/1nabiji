@@ -1,14 +1,11 @@
 # Working in parallel — branch & worktree policy
 
-Three worktrees exist on this machine. This file says who owns what, so agents
-don't collide.
+**One repo, one worktree.** All worktrees were consolidated on 2026-12-06; the
+previous split (four checkouts) caused more confusion than it saved.
 
-| Worktree | Branch | Role |
+| Path | Branch | Role |
 |---|---|---|
-| `~/git/1nabiji` | `master` | **release + deploy branch.** `scripts/deploy.sh` ships `origin/master`. |
-| `~/git/1nabiji-dev` | `dev` | **frozen** — identical to `master`, no new commits. Kept as an integration point for collaborators who already push here. |
-| `~/git/1nabiji-telegram` | `telegram` | superseded, reference only |
-| `~/git/1nabiji-voice` | `voice` | superseded, reference only |
+| `~/git/1nabiji` | `master` | **the repo.** Release branch; `scripts/deploy.sh` ships `origin/master`. |
 
 ## The rule
 
@@ -19,28 +16,36 @@ short-lived branches and merges into `master`.
 receive new commits. It exists only so collaborators who already push to `dev`
 are not broken — a push there should be treated as "rebase onto master" instead.
 
-New work: branch from `origin/master`, in its own worktree, owning a disjoint
-path set.
+New work: branch from `origin/master`. Only add a worktree if you genuinely need
+two checkouts at once — it was not worth it before.
 
 ```bash
-git -C ~/git/1nabiji fetch origin
-git -C ~/git/1nabiji worktree add ../1nabiji-<topic> -b <topic> origin/master
-cp ~/git/1nabiji-dev/.env ../1nabiji-<topic>/.env      # .env never travels
-cd ../1nabiji-<topic> && uv sync
+cd ~/git/1nabiji
+git fetch origin && git switch -c <topic> origin/master
+# ... work, commit ...
+git switch master && git merge --no-ff <topic>
+./scripts/deploy.sh          # ships origin/master, not the working tree
+```
+
+If you do need a second checkout, remember `.env` and `.venv` never travel:
+
+```bash
+git worktree add ../1nabiji-<topic> -b <topic> origin/master
+cp .env ../1nabiji-<topic>/.env && (cd ../1nabiji-<topic> && uv sync)
 ```
 
 ## File ownership (avoid overlaps)
 
-| Path | Owner branch | Do not touch from |
-|---|---|---|
-| `app/voice/**` | `master` (providers.py) | voice branch is superseded |
-| `app/channels/telegram/bot.py`, `router.py`, `__main__.py`, `static/` | `master` (upstream biometry) | — |
-| `app/channels/telegram/{bridge,handlers,fsm,settings}.py` | `master` (shopping channel) | — |
-| `backend/{guard,merchant,payment,agent,solana_rail}/` | upstream (`origin/master`) | feature branches read-only |
-| `app/main.py` | integration branch only | — |
+| Path | Who owns it |
+|---|---|
+| `backend/{guard,merchant,payment,agent,solana_rail}/` | upstream services — treat as read-only unless the change is yours |
+| `backend/app/{store,policy,payment,agent,voice,channels,security}.py` | facades + channels (ours) |
+| `contracts/app_contracts/` | shared API models — changing these is a contract change |
+| `client/` | static only: no secrets, no business rules |
+| `scripts/deploy.sh` | the single deploy path |
 
-If two branches must touch one file, the second one rebases on the first after
-it merges — never hand-merge long-lived duplicates.
+If two branches must touch one file, the second rebases on the first after it
+merges — never hand-merge long-lived duplicates.
 
 ## Porting from the superseded branches
 

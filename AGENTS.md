@@ -16,17 +16,16 @@
 
 ## 1a. Branch & Worktree Policy
 
-Multiple worktrees exist on this machine and more than one agent may be active.
-**Read [`docs/branches.md`](docs/branches.md) before creating a branch or
-touching a shared path.** Summary:
+**One repo, one worktree** (`~/git/1nabiji`). Read
+[`docs/branches.md`](docs/branches.md) before branching. Summary:
 
 - **`origin/master` is the product and the deploy branch** (`scripts/deploy.sh`
   ships it).
 - `dev` is frozen at the same commit — do not push new work there; branch from
   `origin/master` instead.
-- Superseded branches (`voice`, `telegram` off `master`): reference only, port
-  files individually, never merge.
-- One branch per worktree; disjoint file ownership (table in that doc).
+- Short-lived topic branches, merged into `master` with `--no-ff`.
+- `client/` holds no secrets and no business rules; `backend/{guard,merchant,...}`
+  are upstream services — treat as read-only unless the change is yours.
 
 ## 2. Current Architecture & Implementation Status
 
