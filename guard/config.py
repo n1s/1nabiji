@@ -16,7 +16,7 @@ _model = os.getenv("GUARD_LLM_MODEL", "").strip()
 if _api_key.startswith("gsk_") and not _base_url:
     _base_url = "https://api.groq.com/openai/v1"
 if not _model:
-    _model = "openai/gpt-oss-120b" if ("groq.com" in _base_url or _api_key.startswith("gsk_")) else "gpt-4o-mini"
+    _model = "qwen/qwen3.8-27b" if ("groq.com" in _base_url or _api_key.startswith("gsk_")) else "gpt-4o-mini"
 
 
 class GuardSettings(BaseModel):
