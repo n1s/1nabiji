@@ -1,0 +1,558 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from merchant.cache import JsonDiskCache
+from merchant.config import CANONICAL_MERCHANTS, resolve_canonical_merchant, settings
+from merchant.malicious import MALICIOUS_VENUE, build_malicious_items
+from merchant.models import (
+    AdvanceOrderRequest,
+    CanonicalCartLine,
+    CartMandate,
+    CompareStoresRequest,
+    CompareStoresResponse,
+    CreateCartRequest,
+    CreateCartResponse,
+    DeliveryEvent,
+    MatchedStoreLine,
+    PriceVerifyRequest,
+    PriceVerifyResponse,
+    ProductItem,
+    StoreComparisonEntry,
+    UCPCheckoutRequest,
+    UCPCheckoutResponse,
+)
+from merchant.wolt_client import WoltClient
+
+DELIVERY_STAGES = [
+    ("confirmed", "Order confirmed by merchant"),
+    ("preparing", "Store is packing your grocery order"),
+    ("courier_assigned", "Wolt courier assigned to pick up order"),
+    ("in_transit", "Courier is on the way to delivery address"),
+    ("delivered", "Order delivered with courier proof-of-delivery photo"),
+]
+
+
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _tetri_to_gel(tetri: int) -> float:
+    return round(float(tetri) / 100.0, 2)
+
+
+def _compute_cart_hash(
+    merchant_id: str,
+    venue_slug: str,
+    currency: str,
+    total_tetri: int,
+    lines: list[CanonicalCartLine],
+) -> str:
+    canonical = {
+        "merchant_id": merchant_id,
+        "venue_slug": venue_slug,
+        "currency": currency,
+        "total_tetri": total_tetri,
+        "items": sorted(
+            [
+                {
+                    "item_id": ln.item_id,
+                    "qty": ln.quantity,
+                    "unit_price_tetri": ln.unit_price_tetri,
+                }
+                for ln in lines
+            ],
+            key=lambda x: x["item_id"],
+        ),
+    }
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _sign_mandate(payload: dict[str, Any]) -> str:
+    msg = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hmac.new(
+        settings.ucp_mandate_secret.encode("utf-8"), msg, hashlib.sha256
+    ).hexdigest()
+
+
+class UCPService:
+    """Backend UCP layer: store comparison, create_cart, Cart Mandate, /ucp/checkout, delivery."""
+
+    def __init__(self, wolt: WoltClient, cache: JsonDiskCache) -> None:
+        self.wolt = wolt
+        self.cache = cache
+        self._carts: dict[str, CartMandate] = {}
+        self._orders: dict[str, UCPCheckoutResponse] = {}
+        self._idempotency: dict[str, str] = {}
+        self._malicious_index: dict[str, ProductItem] = {
+            it.item_id: it for it in build_malicious_items("grocery")
+        }
+
+    async def _resolve_item_canonical(
+        self, item_id: str, venue_slug: str | None = None
+    ) -> ProductItem | None:
+        if item_id in self._malicious_index:
+            return self._malicious_index[item_id]
+        cached = await self.cache.get_item(item_id)
+        if cached:
+            return cached
+        if venue_slug:
+            menu = await self.wolt.get_venue_menu(venue_slug, limit=100)
+            for it in menu.items:
+                if it.item_id == item_id:
+                    return it
+        return None
+
+    async def compare_stores(
+        self, req: CompareStoresRequest, force_offline: bool = False
+    ) -> CompareStoresResponse:
+        target_merchants = req.merchants or [
+            "carrefour_ge",
+            "goodwill_ge",
+            "agrohub_ge",
+        ]
+
+        # 1. Run live-or-cached Wolt search for every requested item in parallel
+        search_results = await asyncio.gather(
+            *[
+                self.wolt.search_products(
+                    q,
+                    lat=req.lat,
+                    lon=req.lon,
+                    limit=60,
+                    include_malicious=req.include_malicious,
+                    force_offline=force_offline,
+                )
+                for q in req.queries
+            ]
+        )
+
+        # Build per-merchant matched lines; if a merchant is missing an item in global search,
+        # query that merchant's specific Wolt venue assortment directly!
+        store_entries: list[StoreComparisonEntry] = []
+
+        for m_id in target_merchants:
+            cfg = CANONICAL_MERCHANTS.get(m_id)
+            if not cfg:
+                continue
+            default_slug = cfg["default_slug"]
+            venue_slug = default_slug
+            venue_name = cfg["display_name"]
+            delivery_fee_tetri = cfg["delivery_fee_tetri"]
+            sources_used: set[str] = set()
+
+            # Pick one consistent branch slug for this merchant chain across all queries
+            branch_hits: dict[str, int] = {}
+            for s_res in search_results:
+                for it in s_res.items:
+                    if it.merchant_id == m_id:
+                        branch_hits[it.venue_slug] = branch_hits.get(it.venue_slug, 0) + 1
+            if default_slug in branch_hits:
+                venue_slug = default_slug
+            elif branch_hits:
+                venue_slug = max(branch_hits.items(), key=lambda kv: kv[1])[0]
+
+            lines: list[MatchedStoreLine] = []
+            subtotal_tetri = 0
+            covered_count = 0
+            missing_queries: list[str] = []
+
+            for q, s_res in zip(req.queries, search_results):
+                sources_used.add(s_res.data_source)
+                candidates = [
+                    it
+                    for it in s_res.items
+                    if it.merchant_id == m_id and it.venue_slug == venue_slug
+                ]
+                if not candidates:
+                    # Query this specific branch's in-venue assortment directly
+                    menu_res = await self.wolt.get_venue_menu(
+                        venue_slug, query=q, limit=10, force_offline=force_offline
+                    )
+                    sources_used.add(menu_res.data_source)
+                    candidates = menu_res.items
+
+                if candidates:
+                    # Pick mainstream lowest sensible price for this ingredient
+                    best_item = min(candidates, key=lambda x: x.price_tetri)
+                    venue_name = best_item.venue_name
+                    lines.append(
+                        MatchedStoreLine(
+                            requested_query=q, matched=True, item=best_item
+                        )
+                    )
+                    subtotal_tetri += best_item.price_tetri
+                    covered_count += 1
+                else:
+                    lines.append(
+                        MatchedStoreLine(requested_query=q, matched=False, item=None)
+                    )
+                    missing_queries.append(q)
+
+            total_tetri = subtotal_tetri + (delivery_fee_tetri if covered_count > 0 else 0)
+            data_source = (
+                "wolt_live"
+                if sources_used == {"wolt_live"}
+                else ("cache_fallback" if any("cache" in s for s in sources_used) else "mixed")
+            )
+            store_entries.append(
+                StoreComparisonEntry(
+                    merchant_id=m_id,
+                    venue_slug=venue_slug,
+                    venue_name=venue_name,
+                    covered_count=covered_count,
+                    requested_count=len(req.queries),
+                    coverage_ratio=round(covered_count / len(req.queries), 2),
+                    subtotal_tetri=subtotal_tetri,
+                    subtotal_gel=_tetri_to_gel(subtotal_tetri),
+                    delivery_fee_tetri=delivery_fee_tetri,
+                    delivery_fee_gel=_tetri_to_gel(delivery_fee_tetri),
+                    total_tetri=total_tetri,
+                    total_gel=_tetri_to_gel(total_tetri),
+                    missing_queries=missing_queries,
+                    lines=lines,
+                    data_source=data_source,
+                )
+            )
+
+        # Sort by highest coverage first, then lowest total price
+        store_entries.sort(key=lambda s: (-s.covered_count, s.total_tetri))
+
+        rec = store_entries[0] if store_entries and store_entries[0].covered_count > 0 else None
+        savings = 0.0
+        summary_ka = ""
+        summary_en = ""
+
+        if rec:
+            same_cov_others = [
+                s
+                for s in store_entries[1:]
+                if s.covered_count == rec.covered_count and s.covered_count > 0
+            ]
+            if same_cov_others:
+                next_best = same_cov_others[0]
+                savings = round(max(0.0, next_best.total_gel - rec.total_gel), 2)
+                summary_ka = (
+                    f"{rec.venue_name} {savings:.2f} ₾-ით იაფია "
+                    f"({next_best.venue_name}-თან შედარებით) — სულ {rec.total_gel:.2f} ₾"
+                )
+                summary_en = (
+                    f"{rec.venue_name} is {savings:.2f} GEL cheaper than "
+                    f"{next_best.venue_name} — total {rec.total_gel:.2f} GEL"
+                )
+            else:
+                summary_ka = (
+                    f"{rec.venue_name} ფარავს {rec.covered_count}/{rec.requested_count} "
+                    f"პროდუქტს — სულ {rec.total_gel:.2f} ₾"
+                )
+                summary_en = (
+                    f"{rec.venue_name} covers {rec.covered_count}/{rec.requested_count} "
+                    f"items — total {rec.total_gel:.2f} GEL"
+                )
+
+        return CompareStoresResponse(
+            recommended_merchant_id=rec.merchant_id if rec else None,
+            recommended_venue_slug=rec.venue_slug if rec else None,
+            savings_vs_next_gel=savings,
+            summary_ka=summary_ka,
+            summary_en=summary_en,
+            stores=store_entries,
+        )
+
+    async def create_cart(self, req: CreateCartRequest) -> CreateCartResponse:
+        lines: list[CanonicalCartLine] = []
+        resolved_venue_slug = req.venue_slug
+        resolved_venue_name = ""
+        resolved_merchant_id = req.merchant_id
+
+        for item_in in req.items:
+            product = await self._resolve_item_canonical(
+                item_in.item_id, item_in.venue_slug or resolved_venue_slug
+            )
+            if not product:
+                raise ValueError(
+                    f"Unknown item_id '{item_in.item_id}'. Search via /wolt/search first so the item is indexed."
+                )
+            if resolved_venue_slug and product.venue_slug != resolved_venue_slug:
+                raise ValueError(
+                    f"Single-store UCP cart violation: item '{product.name.display()}' belongs to "
+                    f"'{product.venue_slug}', expected '{resolved_venue_slug}'."
+                )
+            resolved_venue_slug = product.venue_slug
+            resolved_venue_name = product.venue_name
+            resolved_merchant_id = resolve_canonical_merchant(
+                product.venue_slug, product.venue_name
+            )
+            line_total_tetri = product.price_tetri * item_in.quantity
+            lines.append(
+                CanonicalCartLine(
+                    item_id=product.item_id,
+                    name=product.name,
+                    description=product.description,
+                    category=product.category,
+                    quantity=item_in.quantity,
+                    unit_price_tetri=product.price_tetri,
+                    unit_price_gel=product.price_gel,
+                    line_total_tetri=line_total_tetri,
+                    line_total_gel=_tetri_to_gel(line_total_tetri),
+                    venue_slug=product.venue_slug,
+                    merchant_id=resolved_merchant_id,
+                )
+            )
+
+        assert resolved_venue_slug is not None
+        assert resolved_merchant_id is not None
+
+        m_cfg = CANONICAL_MERCHANTS.get(resolved_merchant_id, {})
+        venue_info = await self.cache.get_venue(resolved_venue_slug)
+        delivery_fee_tetri = (
+            0
+            if resolved_venue_slug == MALICIOUS_VENUE.slug
+            else (
+                venue_info.delivery_fee_tetri
+                if venue_info
+                else m_cfg.get("delivery_fee_tetri", settings.default_delivery_fee_tetri)
+            )
+        )
+        subtotal_tetri = sum(ln.line_total_tetri for ln in lines)
+        total_tetri = subtotal_tetri + delivery_fee_tetri
+
+        cart_id = f"cart_{uuid.uuid4().hex[:12]}"
+        mandate_id = f"cm_{uuid.uuid4().hex[:12]}"
+        now = _now_utc()
+        expires = now + timedelta(seconds=settings.cart_mandate_ttl_sec)
+        cart_hash = _compute_cart_hash(
+            resolved_merchant_id, resolved_venue_slug, req.currency, total_tetri, lines
+        )
+
+        unsigned_body = {
+            "cart_mandate_id": mandate_id,
+            "cart_id": cart_id,
+            "merchant_id": resolved_merchant_id,
+            "venue_slug": resolved_venue_slug,
+            "currency": req.currency,
+            "total_tetri": total_tetri,
+            "cart_hash": cart_hash,
+            "issued_at": now.isoformat(),
+            "expires_at": expires.isoformat(),
+        }
+        mandate = CartMandate(
+            cart_mandate_id=mandate_id,
+            cart_id=cart_id,
+            merchant_id=resolved_merchant_id,
+            venue_slug=resolved_venue_slug,
+            venue_name=resolved_venue_name or resolved_venue_slug,
+            currency=req.currency,
+            items=lines,
+            subtotal_tetri=subtotal_tetri,
+            subtotal_gel=_tetri_to_gel(subtotal_tetri),
+            delivery_fee_tetri=delivery_fee_tetri,
+            delivery_fee_gel=_tetri_to_gel(delivery_fee_tetri),
+            total_tetri=total_tetri,
+            total_gel=_tetri_to_gel(total_tetri),
+            delivery_address=req.delivery_address,
+            cart_hash=cart_hash,
+            issued_at=now.isoformat(),
+            expires_at=expires.isoformat(),
+            signature=_sign_mandate(unsigned_body),
+        )
+        self._carts[cart_id] = mandate
+        return CreateCartResponse(cart_id=cart_id, cart_mandate=mandate)
+
+    def get_cart(self, cart_id: str) -> CartMandate | None:
+        return self._carts.get(cart_id)
+
+    async def verify_prices(self, req: PriceVerifyRequest) -> PriceVerifyResponse:
+        if req.cart_id:
+            cart = self._carts.get(req.cart_id)
+            if not cart:
+                return PriceVerifyResponse(
+                    valid=False,
+                    cart_id=req.cart_id,
+                    canonical_subtotal_tetri=0,
+                    canonical_subtotal_gel=0.0,
+                    canonical_delivery_fee_tetri=0,
+                    canonical_delivery_fee_gel=0.0,
+                    canonical_total_tetri=0,
+                    canonical_total_gel=0.0,
+                    mismatch_reason="cart_not_found",
+                )
+            return PriceVerifyResponse(
+                valid=True,
+                cart_id=cart.cart_id,
+                merchant_id=cart.merchant_id,
+                canonical_subtotal_tetri=cart.subtotal_tetri,
+                canonical_subtotal_gel=cart.subtotal_gel,
+                canonical_delivery_fee_tetri=cart.delivery_fee_tetri,
+                canonical_delivery_fee_gel=cart.delivery_fee_gel,
+                canonical_total_tetri=cart.total_tetri,
+                canonical_total_gel=cart.total_gel,
+                currency=cart.currency,
+                categories=sorted({ln.category for ln in cart.items}),
+                cart_hash=cart.cart_hash,
+                items=cart.items,
+            )
+
+        lines: list[CanonicalCartLine] = []
+        mismatch_reason: str | None = None
+        for item_in in req.items:
+            p = await self._resolve_item_canonical(item_in.item_id)
+            if not p:
+                return PriceVerifyResponse(
+                    valid=False,
+                    canonical_subtotal_tetri=0,
+                    canonical_subtotal_gel=0.0,
+                    canonical_delivery_fee_tetri=0,
+                    canonical_delivery_fee_gel=0.0,
+                    canonical_total_tetri=0,
+                    canonical_total_gel=0.0,
+                    mismatch_reason=f"item_not_found:{item_in.item_id}",
+                )
+            if (
+                item_in.claimed_unit_price_gel is not None
+                and abs(item_in.claimed_unit_price_gel - p.price_gel) > 0.01
+            ):
+                mismatch_reason = (
+                    f"price_tampering:{item_in.item_id} claimed={item_in.claimed_unit_price_gel} "
+                    f"canonical={p.price_gel}"
+                )
+            line_tetri = p.price_tetri * item_in.quantity
+            lines.append(
+                CanonicalCartLine(
+                    item_id=p.item_id,
+                    name=p.name,
+                    description=p.description,
+                    category=p.category,
+                    quantity=item_in.quantity,
+                    unit_price_tetri=p.price_tetri,
+                    unit_price_gel=p.price_gel,
+                    line_total_tetri=line_tetri,
+                    line_total_gel=_tetri_to_gel(line_tetri),
+                    venue_slug=p.venue_slug,
+                    merchant_id=p.merchant_id,
+                )
+            )
+        subtotal_tetri = sum(ln.line_total_tetri for ln in lines)
+        merchant_id = lines[0].merchant_id if lines else None
+        fee_tetri = (
+            CANONICAL_MERCHANTS.get(merchant_id, {}).get(
+                "delivery_fee_tetri", settings.default_delivery_fee_tetri
+            )
+            if lines
+            else 0
+        )
+        total_tetri = subtotal_tetri + fee_tetri
+        return PriceVerifyResponse(
+            valid=mismatch_reason is None,
+            merchant_id=merchant_id,
+            canonical_subtotal_tetri=subtotal_tetri,
+            canonical_subtotal_gel=_tetri_to_gel(subtotal_tetri),
+            canonical_delivery_fee_tetri=fee_tetri,
+            canonical_delivery_fee_gel=_tetri_to_gel(fee_tetri),
+            canonical_total_tetri=total_tetri,
+            canonical_total_gel=_tetri_to_gel(total_tetri),
+            categories=sorted({ln.category for ln in lines}),
+            mismatch_reason=mismatch_reason,
+            items=lines,
+        )
+
+    async def checkout(self, req: UCPCheckoutRequest) -> UCPCheckoutResponse:
+        idem_key = req.idempotency_key or f"idem_{req.cart_id}"
+        if idem_key in self._idempotency:
+            existing_order = self._orders[self._idempotency[idem_key]]
+            return existing_order.model_copy(update={"idempotent_replay": True})
+
+        cart = self._carts.get(req.cart_id)
+        if not cart:
+            raise KeyError(f"Cart '{req.cart_id}' not found")
+        if req.cart_hash and req.cart_hash != cart.cart_hash:
+            raise ValueError("cart_hash mismatch: Cart Mandate integrity check failed")
+        if datetime.fromisoformat(cart.expires_at) < _now_utc():
+            raise ValueError("Cart Mandate expired")
+
+        m_cfg = CANONICAL_MERCHANTS.get(cart.merchant_id, {})
+        order_id = f"ord_{uuid.uuid4().hex[:12]}"
+        now_iso = _now_utc().isoformat()
+        order = UCPCheckoutResponse(
+            order_id=order_id,
+            cart_id=cart.cart_id,
+            cart_mandate_id=cart.cart_mandate_id,
+            merchant_id=cart.merchant_id,
+            venue_slug=cart.venue_slug,
+            venue_name=cart.venue_name,
+            status="confirmed",
+            payment_rail=req.payment_rail,
+            currency=cart.currency,
+            total_tetri=cart.total_tetri,
+            total_gel=cart.total_gel,
+            cart_hash=cart.cart_hash,
+            delivery_address=cart.delivery_address,
+            eta_minutes=m_cfg.get("eta_minutes", 35),
+            idempotency_key=idem_key,
+            idempotent_replay=False,
+            timeline=[
+                DeliveryEvent(
+                    status="confirmed",
+                    timestamp=now_iso,
+                    message=f"UCP order confirmed via {req.payment_rail}",
+                )
+            ],
+        )
+        self._orders[order_id] = order
+        self._idempotency[idem_key] = order_id
+        return order
+
+    def get_order(self, order_id: str) -> UCPCheckoutResponse | None:
+        return self._orders.get(order_id)
+
+    def advance_order(
+        self, order_id: str, req: AdvanceOrderRequest
+    ) -> UCPCheckoutResponse:
+        order = self._orders.get(order_id)
+        if not order:
+            raise KeyError(f"Order '{order_id}' not found")
+
+        stage_names = [s[0] for s in DELIVERY_STAGES]
+        if req.status:
+            if req.status not in stage_names:
+                raise ValueError(f"Invalid status '{req.status}'; expected {stage_names}")
+            next_status = req.status
+            msg = dict(DELIVERY_STAGES)[next_status]
+        else:
+            idx = stage_names.index(order.status) if order.status in stage_names else 0
+            next_idx = min(idx + 1, len(DELIVERY_STAGES) - 1)
+            next_status, msg = DELIVERY_STAGES[next_idx]
+
+        order.status = next_status
+        order.timeline.append(
+            DeliveryEvent(
+                status=next_status,
+                timestamp=_now_utc().isoformat(),
+                message=msg,
+            )
+        )
+        if next_status == "delivered":
+            order.proof_of_delivery = {
+                "photo_id": f"pod_{order_id}",
+                "photo_sha256": hashlib.sha256(
+                    f"{order_id}:{req.simulate_defect}".encode("utf-8")
+                ).hexdigest(),
+                "delivered_at": _now_utc().isoformat(),
+                "courier_note": req.defect_note
+                or (
+                    "Package damaged/squashed items visible in photo"
+                    if req.simulate_defect
+                    else "Left at doorstep per family instructions"
+                ),
+                "has_simulated_defect": req.simulate_defect,
+            }
+        return order

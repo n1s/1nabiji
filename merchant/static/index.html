@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZariCart Merchant — Wolt MCP & UCP Test Console</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --yellow: #eab308;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 16px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      font-size: 14px; line-height: 1.4;
+    }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    h2 { margin: 0 0 10px; font-size: 15px; color: var(--accent); }
+    .sub { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      justify-content: space-between; margin-bottom: 14px;
+      padding: 10px 14px; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input[type="text"], textarea, select {
+      background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 10px; font-size: 13px; flex: 1; min-width: 120px;
+    }
+    button {
+      background: var(--accent); color: #0f172a; font-weight: 600;
+      border: none; border-radius: 6px; padding: 7px 12px; cursor: pointer; font-size: 13px;
+    }
+    button:hover { opacity: 0.9; }
+    button.sec { background: #334155; color: var(--text); }
+    button.danger { background: var(--red); color: #fff; }
+    button.ok { background: var(--green); color: #052e16; }
+    .chip {
+      background: #0f172a; border: 1px solid var(--border); color: var(--muted);
+      padding: 3px 8px; border-radius: 99px; cursor: pointer; font-size: 12px;
+    }
+    .chip:hover { color: var(--text); border-color: var(--accent); }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 99px;
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+    }
+    .b-live { background: #14532d; color: #86efac; }
+    .b-cache { background: #713f12; color: #fde047; }
+    .b-bad { background: #7f1d1d; color: #fca5a5; }
+    .list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .item {
+      border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+      background: #0f172a; display: flex; justify-content: space-between; gap: 8px; align-items: flex-start;
+    }
+    .item-title { font-weight: 600; font-size: 13px; }
+    .item-meta { color: var(--muted); font-size: 11px; }
+    pre {
+      margin: 0; background: #020617; border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px; font-size: 11px; max-height: 210px; overflow: auto; white-space: pre-wrap;
+    }
+    label { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1>ZariCart Merchant — Wolt MCP + UCP Test UI</h1>
+      <div class="sub">Unauthenticated Tbilisi Wolt search • JSON fallback (<code>cache.json</code>) • Merged 2Nabiji catalog • UCP Cart/Checkout • MCP JSON-RPC</div>
+    </div>
+    <div class="row">
+      <span id="healthBadge" class="badge b-cache">Checking...</span>
+      <button class="sec" onclick="loadCacheStats()">Refresh Cache Stats</button>
+      <button class="sec" onclick="warmCache()">Warm Cache</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- 1. Wolt Live Search & Cache Fallback -->
+    <div class="card">
+      <h2>1. Wolt &amp; 2Nabiji Search + Cache Fallback</h2>
+      <div class="row">
+        <input id="searchQuery" type="text" value="milk" placeholder="Search (e.g. milk, bread, რძე, პური)" />
+        <select id="storeFilter" onchange="runSearch()" style="max-width:190px;">
+          <option value="">All Stores (Wolt + 2Nabiji)</option>
+          <option value="2nabiji-tbilisi">2Nabiji Only (1,444 items)</option>
+          <option value="carrefour-isani">Carrefour Isani</option>
+          <option value="goodwill-vake">Goodwill Vake</option>
+          <option value="agrohob-balanchivadze">Agrohub</option>
+          <option value="wolt-market-baratashvili">Wolt Market</option>
+        </select>
+        <button onclick="runSearch()">Search</button>
+      </div>
+      <div class="row">
+        <span class="chip" onclick="quickSearch('milk')">milk</span>
+        <span class="chip" onclick="quickSearch('bread')">bread</span>
+        <span class="chip" onclick="quickSearch('რძე')">რძე</span>
+        <span class="chip" onclick="quickSearch('პური')">პური</span>
+        <span class="chip" onclick="quickSearch('молоко')">молоко</span>
+        <span class="chip" onclick="quickSearch('wine')">wine</span>
+        <label><input id="forceOffline" type="checkbox" /> Simulate Wolt Outage</label>
+        <label><input id="includeMalicious" type="checkbox" checked /> Include Promo Trap</label>
+      </div>
+      <div id="searchStatus" class="row"></div>
+      <div id="searchResults" class="list"></div>
+    </div>
+
+    <!-- 2. UCP Store Comparison -->
+    <div class="card">
+      <h2>2. UCP 3/4-Store Price Comparison</h2>
+      <div class="row">
+        <input id="compareQueries" type="text" value="რძე, პური" placeholder="Comma-separated items" />
+        <button onclick="runCompare()">Compare Stores</button>
+      </div>
+      <div class="row">
+        <label><input id="include2Nabiji" type="checkbox" checked /> Include 2Nabiji (local merged catalog)</label>
+      </div>
+      <div id="compareSummary" class="item-meta"></div>
+      <div id="compareResults" class="list"></div>
+    </div>
+
+    <!-- 3. UCP Cart, Mandate & Guard Tamper Test -->
+    <div class="card">
+      <h2>3. UCP Cart Mandate &amp; Price Verification</h2>
+      <div class="row">
+        <input id="deliveryAddr" type="text" value="Tbilisi, Rustaveli Ave 12" placeholder="Delivery address" />
+      </div>
+      <div id="cartDraft" class="item-meta">No items selected yet. Click "+ Cart" on any search item or "Use Store" in Compare.</div>
+      <div class="row">
+        <button class="ok" onclick="createCart()">Create Cart Mandate</button>
+        <button class="danger" onclick="testPriceTamper()">Test Price Tampering</button>
+        <button class="sec" onclick="clearDraft()">Clear</button>
+      </div>
+      <pre id="cartOutput">{}</pre>
+    </div>
+
+    <!-- 4. UCP Checkout & Delivery Lifecycle -->
+    <div class="card">
+      <h2>4. UCP Checkout &amp; Delivery Tracking</h2>
+      <div class="row">
+        <input id="idemKey" type="text" value="demo-order-001" placeholder="Idempotency key" />
+        <button class="ok" onclick="runCheckout()">POST /ucp/checkout</button>
+      </div>
+      <div class="row">
+        <button class="sec" onclick="advanceOrder(false)">Advance Delivery</button>
+        <button class="danger" onclick="advanceOrder(true)">Deliver w/ Defect Photo</button>
+        <label><input id="simDefect" type="checkbox" /> Simulate defect</label>
+      </div>
+      <pre id="orderOutput">{}</pre>
+    </div>
+
+    <!-- 5. MCP JSON-RPC 2.0 Tester -->
+    <div class="card" style="grid-column: 1 / -1;">
+      <h2>5. MCP JSON-RPC 2.0 &amp; Cache Inspector</h2>
+      <div class="row">
+        <button onclick="callMcp('tools/list', {})">MCP tools/list</button>
+        <button onclick="callMcp('tools/call', {name:'merchant_cache_status', arguments:{}})">MCP cache_status</button>
+        <button onclick="callMcp('tools/call', {name:'wolt_search_products', arguments:{query: document.getElementById('searchQuery').value, limit: 5, force_offline: document.getElementById('forceOffline').checked}})">MCP wolt_search_products</button>
+        <button class="sec" onclick="callMcp('resources/read', {uri:'wolt://cache/status'})">MCP read resource</button>
+      </div>
+      <pre id="mcpOutput">Click any MCP button to inspect JSON-RPC 2.0 response...</pre>
+    </div>
+  </div>
+
+  <script>
+    let draftVenueSlug = null;
+    let draftItems = [];
+    let currentCart = null;
+    let currentOrder = null;
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+      return data;
+    }
+
+    async function loadCacheStats() {
+      try {
+        const h = await api('/health');
+        const c = h.cache || {};
+        const el = document.getElementById('healthBadge');
+        el.className = 'badge b-live';
+        el.textContent = `OK • Cache: ${c.cached_items || 0} items • ${c.thumbs_count || 0} thumbs`;
+      } catch (e) {
+        const el = document.getElementById('healthBadge');
+        el.className = 'badge b-bad';
+        el.textContent = 'Offline / Error';
+      }
+    }
+
+    async function warmCache() {
+      const el = document.getElementById('mcpOutput');
+      el.textContent = 'Warming cache from live Wolt Tbilisi API...';
+      const data = await api('/cache/warm', { method: 'POST' });
+      el.textContent = JSON.stringify(data, null, 2);
+      loadCacheStats();
+    }
+
+    function quickSearch(q) {
+      document.getElementById('searchQuery').value = q;
+      runSearch();
+    }
+
+    function locText(val) {
+      if (!val) return '';
+      if (typeof val === 'string') return val;
+      if (val.en && val.ka && val.en !== val.ka) return `${val.en} / ${val.ka}`;
+      return val.en || val.ka || '';
+    }
+
+    async function runSearch() {
+      const q = document.getElementById('searchQuery').value.trim();
+      const storeSlug = document.getElementById('storeFilter').value;
+      if (!q && !storeSlug) return;
+      const offline = document.getElementById('forceOffline').checked;
+      const mal = document.getElementById('includeMalicious').checked;
+      const url = storeSlug
+        ? `/wolt/venues/${encodeURIComponent(storeSlug)}/menu?q=${encodeURIComponent(q)}&limit=25&force_offline=${offline}`
+        : `/wolt/search?q=${encodeURIComponent(q)}&limit=15&force_offline=${offline}&include_malicious=${mal}`;
+      const statusEl = document.getElementById('searchStatus');
+      const listEl = document.getElementById('searchResults');
+      listEl.innerHTML = '<div class="item-meta">Searching...</div>';
+      try {
+        const data = await api(url);
+        const isLive = data.data_source === 'wolt_live';
+        statusEl.innerHTML = `
+          <span class="badge ${isLive ? 'b-live' : 'b-cache'}">${data.data_source}</span>
+          <span class="item-meta">cache_hit=${data.cache_hit} • count=${data.count}${data.wolt_error ? ' • err=' + data.wolt_error : ''}</span>
+        `;
+        listEl.innerHTML = '';
+        for (const it of data.items) {
+          const div = document.createElement('div');
+          div.className = 'item';
+          const imgSrc = it.local_image_url || (it.image_url ? it.image_url + '?w=200' : '');
+          const imgTag = imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="" style="width:42px;height:42px;object-fit:cover;border-radius:6px;flex-shrink:0;background:#1e293b;" loading="lazy" />` : '';
+          const titleStr = locText(it.name);
+          const descStr = locText(it.description);
+          div.innerHTML = `
+            <div style="display:flex;gap:10px;align-items:flex-start;">
+              ${imgTag}
+              <div>
+                <div class="item-title">${escapeHtml(titleStr)} — <b>${it.price_gel.toFixed(2)} ₾</b></div>
+                <div class="item-meta">${escapeHtml(it.venue_name)} (${escapeHtml(it.merchant_id)}) • cat: <b>${escapeHtml(it.category)}</b>${it.local_image_url ? ' • local thumb' : ''}</div>
+                ${descStr ? `<div class="item-meta">${escapeHtml(descStr)}</div>` : ''}
+              </div>
+            </div>
+            <button class="sec" onclick='addToDraft(${JSON.stringify(it).replace(/'/g, "&#39;")})'>+ Cart</button>
+          `;
+          listEl.appendChild(div);
+        }
+        loadCacheStats();
+      } catch (e) {
+        statusEl.innerHTML = `<span class="badge b-bad">Error</span> <span class="item-meta">${escapeHtml(e.message)}</span>`;
+      }
+    }
+
+    async function runCompare() {
+      const raw = document.getElementById('compareQueries').value;
+      const queries = raw.split(',').map(s => s.trim()).filter(Boolean);
+      const offline = document.getElementById('forceOffline').checked;
+      const inc2n = document.getElementById('include2Nabiji').checked;
+      const merchants = inc2n
+        ? ['carrefour_ge', 'goodwill_ge', 'agrohub_ge', '2nabiji_ge']
+        : ['carrefour_ge', 'goodwill_ge', 'agrohub_ge'];
+      const summaryEl = document.getElementById('compareSummary');
+      const listEl = document.getElementById('compareResults');
+      summaryEl.textContent = 'Comparing stores...';
+      listEl.innerHTML = '';
+      try {
+        const data = await api(`/ucp/compare?force_offline=${offline}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ queries, merchants })
+        });
+        summaryEl.innerHTML = `<b>Winner:</b> ${escapeHtml(data.summary_en || '')}<br/>${escapeHtml(data.summary_ka || '')}`;
+        for (const st of data.stores) {
+          const div = document.createElement('div');
+          div.className = 'item';
+          const itemsSummary = st.lines.map(l => `${l.requested_query}: ${l.matched ? l.item.price_gel.toFixed(2) + '₾' : 'missing'}`).join(' | ');
+          div.innerHTML = `
+            <div>
+              <div class="item-title">${escapeHtml(st.venue_name)} — <b>${st.total_gel.toFixed(2)} ₾</b> (${st.covered_count}/${st.requested_count})</div>
+              <div class="item-meta">subtotal ${st.subtotal_gel.toFixed(2)}₾ + delivery ${st.delivery_fee_gel.toFixed(2)}₾ • ${st.data_source}</div>
+              <div class="item-meta">${escapeHtml(itemsSummary)}</div>
+            </div>
+            <button onclick='useComparedStore(${JSON.stringify(st).replace(/'/g, "&#39;")})'>Use Store</button>
+          `;
+          listEl.appendChild(div);
+        }
+      } catch (e) {
+        summaryEl.textContent = 'Error: ' + e.message;
+      }
+    }
+
+    function useComparedStore(st) {
+      draftVenueSlug = st.venue_slug;
+      draftItems = st.lines.filter(l => l.matched && l.item).map(l => ({
+        item_id: l.item.item_id, name: locText(l.item.name), price_gel: l.item.price_gel, quantity: 1, venue_slug: st.venue_slug
+      }));
+      renderDraft();
+    }
+
+    function addToDraft(item) {
+      if (draftVenueSlug && draftVenueSlug !== item.venue_slug) {
+        if (!confirm(`UCP cart is single-store (${draftVenueSlug}). Reset draft for ${item.venue_slug}?`)) return;
+        draftItems = [];
+      }
+      draftVenueSlug = item.venue_slug;
+      const existing = draftItems.find(x => x.item_id === item.item_id);
+      if (existing) existing.quantity += 1;
+      else draftItems.push({ item_id: item.item_id, name: locText(item.name), price_gel: item.price_gel, quantity: 1, venue_slug: item.venue_slug });
+      renderDraft();
+    }
+
+    function clearDraft() {
+      draftVenueSlug = null; draftItems = []; currentCart = null;
+      renderDraft();
+      document.getElementById('cartOutput').textContent = '{}';
+    }
+
+    function renderDraft() {
+      const el = document.getElementById('cartDraft');
+      if (!draftItems.length) {
+        el.textContent = 'No items selected yet.';
+        return;
+      }
+      el.innerHTML = `Store: <b>${escapeHtml(draftVenueSlug)}</b> • Items: ` +
+        draftItems.map(x => `${escapeHtml(x.name)} ×${x.quantity} (${x.price_gel.toFixed(2)}₾)`).join(', ');
+    }
+
+    async function createCart() {
+      if (!draftItems.length) return alert('Add items to draft first.');
+      try {
+        const data = await api('/ucp/carts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            venue_slug: draftVenueSlug,
+            delivery_address: document.getElementById('deliveryAddr').value,
+            items: draftItems.map(x => ({ item_id: x.item_id, quantity: x.quantity, venue_slug: x.venue_slug }))
+          })
+        });
+        currentCart = data;
+        document.getElementById('idemKey').value = 'idem-' + data.cart_id;
+        document.getElementById('cartOutput').textContent = JSON.stringify(data, null, 2);
+      } catch (e) {
+        document.getElementById('cartOutput').textContent = 'Error: ' + e.message;
+      }
+    }
+
+    async function testPriceTamper() {
+      if (!draftItems.length) return alert('Add at least 1 item to draft first.');
+      const first = draftItems[0];
+      const data = await api('/ucp/prices/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: [{ item_id: first.item_id, quantity: 1, claimed_unit_price_gel: 0.10 }]
+        })
+      });
+      document.getElementById('cartOutput').textContent = JSON.stringify(data, null, 2);
+    }
+
+    async function runCheckout() {
+      if (!currentCart) return alert('Create a Cart Mandate first.');
+      try {
+        const data = await api('/ucp/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cart_id: currentCart.cart_id,
+            cart_hash: currentCart.cart_mandate.cart_hash,
+            payment_rail: 'tbc_sandbox_gel',
+            idempotency_key: document.getElementById('idemKey').value
+          })
+        });
+        currentOrder = data;
+        document.getElementById('orderOutput').textContent = JSON.stringify(data, null, 2);
+      } catch (e) {
+        document.getElementById('orderOutput').textContent = 'Error: ' + e.message;
+      }
+    }
+
+    async function advanceOrder(forceDefect) {
+      if (!currentOrder) return alert('Run checkout first.');
+      const defect = forceDefect || document.getElementById('simDefect').checked;
+      try {
+        const data = await api(`/ucp/orders/${currentOrder.order_id}/advance`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ simulate_defect: defect })
+        });
+        currentOrder = data;
+        document.getElementById('orderOutput').textContent = JSON.stringify(data, null, 2);
+      } catch (e) {
+        document.getElementById('orderOutput').textContent = 'Error: ' + e.message;
+      }
+    }
+
+    async function callMcp(method, params) {
+      const out = document.getElementById('mcpOutput');
+      try {
+        const data = await api('/mcp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params })
+        });
+        out.textContent = JSON.stringify(data, null, 2);
+      } catch (e) {
+        out.textContent = 'MCP Error: ' + e.message;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, s => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[s]));
+    }
+
+    loadCacheStats();
+    runSearch();
+  </script>
+</body>
+</html>

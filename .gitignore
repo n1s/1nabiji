@@ -2,5 +2,10 @@
 .env
 __pycache__/
 *.pyc
+.pytest_cache/
 .idea/
 cloudflared.exe
+guard/audit_guard.db*
+guard/keys/
+merchant/static/thumbs/
+
