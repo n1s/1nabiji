@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.13.4",
+  "checkpoint_id": "01M934DYASY85K9DGAW7WPA2AY",
+  "session_id": "01a245e0-7f84-70d1-ae79-619eaca904cb",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T12:56:26.553861334Z",
+  "branch": "master",
+  "checkpoints_count": 4,
+  "save_step_count": 1,
+  "files_touched": [
+    ".gitignore",
+    "app/__init__.py",
+    "app/agent/__init__.py",
+    "app/payment/__init__.py",
+    "app/policy/__init__.py",
+    "app/store/__init__.py",
+    "app/ui/__init__.py"
+  ],
+  "agent": "Pi",
+  "model": "glm-5.3",
+  "turn_id": "9e8e350c904c",
+  "checkpoint_transcript_start": 56,
+  "transcript_lines_at_start": 56,
+  "compact_transcript_start": 26,
+  "token_usage": {
+    "input_tokens": 48696,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 713728,
+    "output_tokens": 11442,
+    "api_call_count": 32
+  },
+  "session_token_usage": {
+    "input_tokens": 69473,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1042816,
+    "output_tokens": 17434,
+    "api_call_count": 54
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 5
+  }
+}
