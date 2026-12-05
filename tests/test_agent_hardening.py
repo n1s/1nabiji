@@ -624,3 +624,53 @@ def test_open_ended_unknown_routes_to_llm_when_key_configured(
     assert d2["basket"] is not None
     assert d2["basket"]["lines"][0]["item_id"] == "cf_milk_1"
 
+
+def test_llm_retries_after_failure_and_chat_ui_hides_model_label(
+    hardened_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from types import SimpleNamespace
+
+    attempts = {"count": 0}
+
+    class _FlakyCompletions:
+        async def create(self, **kwargs):
+            attempts["count"] += 1
+            if attempts["count"] < 3:
+                raise RuntimeError("transient Groq 400 tool_use_failed")
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content="You currently have an empty basket.",
+                            tool_calls=[],
+                        )
+                    )
+                ]
+            )
+
+    class _FlakyClient:
+        def __init__(self):
+            self.chat = SimpleNamespace(completions=_FlakyCompletions())
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(agent_main.planner, "api_key", "gsk_test_fake_key_for_unit")
+    monkeypatch.setattr(agent_main.planner, "use_llm", True)
+    monkeypatch.setattr(agent_main.planner, "model", "qwen/qwen3.8-27b")
+    monkeypatch.setattr(agent_main.planner, "_build_client", lambda: _FlakyClient())
+
+    r = hardened_client.post("/agent/chat", json={"session_id": "sess_retry_ok", "message": "hello"})
+    d = r.json()
+    assert attempts["count"] == 3
+    assert d["used_llm"] is True
+    assert d["model"] == "qwen/qwen3.8-27b"
+
+    html = hardened_client.get("/chat").text
+    assert "`model: ${data.model}`" not in html
+    assert "`model: ${m.model}`" not in html
+
+
