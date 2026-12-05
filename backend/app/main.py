@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from agent import main as agent_main
 from app.agent import contract_router as agent_contract_router
 from app.channels.telegram import notify_hitl_pending
 from app.channels.telegram import router as telegram_router
+from app.channels.telegram import service as telegram_service
 from app.payment import router as payment_contract_router
 from app.policy import contract_router as policy_contract_router
 from app.policy import orchestrator as policy_orchestrator
@@ -64,6 +66,12 @@ def _include_app_routes(
             target.router.routes.append(route)
 
 
+@asynccontextmanager
+async def _monolith_lifespan(app: FastAPI):
+    async with telegram_service.polling_lifespan():
+        yield
+
+
 def create_monolith_app() -> FastAPI:
     monolith = FastAPI(
         title="1nabiji — Unified Mandate-Guarded Grocery Agent",
@@ -75,6 +83,7 @@ def create_monolith_app() -> FastAPI:
             "HITL channel, and /chat + /approve UIs."
         ),
         version="1.1.0",
+        lifespan=_monolith_lifespan,
     )
     # Public-deployment guard: optional basic auth + per-IP rate limit.
     # Exempts /health and the Telegram callback paths (see security.py).
