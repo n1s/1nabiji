@@ -96,8 +96,10 @@ out/
 *.db-journal
 *.db-wal
 *.db-shm
-data/
+data/*
 tmp/
+# keep the committed seed snapshot (scraped raw dumps stay ignored)
+!data/seed/
 *.log
 logs/
 !docs/**/*.log
