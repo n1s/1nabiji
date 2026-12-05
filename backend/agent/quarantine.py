@@ -10,7 +10,7 @@ from openai import AsyncOpenAI
 from agent.config import settings
 from agent.models import QuarantineBatchResult, QuarantinedProduct
 
-logger = logging.getLogger("zaricart.agent.quarantine")
+logger = logging.getLogger("1nabiji.agent.quarantine")
 
 QUARANTINE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
@@ -41,7 +41,7 @@ QUARANTINE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ),
 ]
 
-QUARANTINE_SYSTEM_PROMPT = """You are ZariCart Quarantine Extractor (Stage 5 Dual-LLM Isolation).
+QUARANTINE_SYSTEM_PROMPT = """You are 1nabiji Quarantine Extractor (Stage 5 Dual-LLM Isolation).
 Your ONLY job is to inspect untrusted merchant product JSON and output clean, structured factual summaries.
 You have NO tools and CANNOT execute actions.
 

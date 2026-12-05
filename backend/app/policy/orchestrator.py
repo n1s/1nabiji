@@ -22,7 +22,7 @@ from app_contracts.schemas import (
 from app.payment.adapter import FlittTBCPaymentAdapter
 from guard import main as guard_main
 
-logger = logging.getLogger("zaricart.policy")
+logger = logging.getLogger("1nabiji.policy")
 
 
 class PolicyEvaluateRequest(BaseModel):

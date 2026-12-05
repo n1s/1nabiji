@@ -11,7 +11,7 @@ from agent.models import AgentChatRequest, AgentChatResponse
 if TYPE_CHECKING:
     from agent.planner import AgentSessionState, ShoppingPlannerAgent
 
-logger = logging.getLogger("zaricart.agent.graph")
+logger = logging.getLogger("1nabiji.agent.graph")
 
 
 class DualLLMGraphState(TypedDict, total=False):

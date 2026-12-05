@@ -28,7 +28,7 @@ from merchant.models import (
 )
 from merchant.translator import TranslatorService
 
-logger = logging.getLogger("zaricart.merchant.wolt")
+logger = logging.getLogger("1nabiji.merchant.wolt")
 
 WOLT_SEARCH_URL = "https://restaurant-api.wolt.com/v1/pages/search"
 WOLT_VENUE_STATIC_BASE = (

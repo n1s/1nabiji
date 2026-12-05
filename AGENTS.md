@@ -1,13 +1,13 @@
-# AGENTS.md — 1nabiji / ZariCart AI Agent Guide
+# AGENTS.md — 1nabiji AI Agent Guide
 
-> **Operational guide for AI coding agents and engineers working on `1nabiji` (`ZariCart`).**
+> **Operational guide for AI coding agents and engineers working on `1nabiji` (`1nabiji`).**
 > Authoritative specs: [`PRD.md`](PRD.md) (module contracts, hard constraints, §5 acceptance criteria) and [`README.md`](README.md) (architecture & demo scenarios). Every file path, command, port, and test count below is verified against the current repository state.
 
 ---
 
 ## 1. Project Overview
 
-**1nabiji / ZariCart** is a mandate-guarded Georgian grocery ordering, family remittance, and defect-refund platform built for the **GAIA National AI Hackathon 2026 (+ Solana Track)**:
+**1nabiji** is a mandate-guarded Georgian grocery ordering, family remittance, and defect-refund platform built for the **GAIA National AI Hackathon 2026 (+ Solana Track)**:
 - An elderly parent in Tbilisi shops in Georgian (or Russian/English) via voice/chat across local catalogs (**Wolt** + **2Nabiji** `1,444+` items, Carrefour, Goodwill, Agrohub).
 - The shopping agent **cannot pay** and **never imports or calls `payment` or `app.payment`**. It submits intents to an independent **Policy / Guard** layer (`policy.evaluate_and_execute` / `/api/policy/evaluate`), which enforces family-signed **AP2 Mandates** (Ed25519), live NBG GEL/USD FX, canonical Merchant cart verification (`cart_hash`), Dual-LLM Quarantine in **LangGraph** + Guard LLM prompt-injection firewall, HITL family approval (`/approve` or Telegram `BiometricManager`), and blast-radius refund limits.
 - **Payment** executes settled GEL transactions via **Live Georgian Flitt Gateway** (`pay.flitt.com`, sandbox merchant `1549901` / `test`) + **TBC Developer Portal** (`TBC OAuth` + commercial FX), with Solana Devnet x402 planned in Stage 7.

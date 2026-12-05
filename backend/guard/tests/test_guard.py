@@ -582,7 +582,7 @@ def test_refund_blast_radius_and_audit_chain_immutability(env):
 
     ui_resp = env.guard_client.get("/ui")
     assert ui_resp.status_code == 200
-    assert "ZariCart Guard" in ui_resp.text
+    assert "1nabiji Guard" in ui_resp.text
 
     with sqlite3.connect(env.db.db_path) as conn:
         with pytest.raises(sqlite3.DatabaseError, match="append-only"):

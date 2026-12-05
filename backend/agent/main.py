@@ -187,7 +187,7 @@ async def agent_vision_refund(req: VisionDefectRequest) -> VisionRefundResponse:
 
 
 app = FastAPI(
-    title="ZariCart Stage 5 Shopping Agent (Dual-LLM Quarantine in LangGraph + Vision + Whisper STT)",
+    title="1nabiji Stage 5 Shopping Agent (Dual-LLM Quarantine in LangGraph + Vision + Whisper STT)",
     version="1.0.0",
 )
 app.add_middleware(

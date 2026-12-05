@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ZariCart / 1nabiji — Family Approval &amp; Audit (/approve)</title>
+  <title>1nabiji — Family Approval &amp; Audit (/approve)</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -128,7 +128,7 @@
 <body>
 <header>
   <div>
-    <h1>👨‍👩‍👧 ZariCart / 1nabiji — Family Control &amp; Audit (/approve)</h1>
+    <h1>👨‍👩‍👧 1nabiji — Family Control &amp; Audit (/approve)</h1>
     <div class="sub">Ed25519 AP2 Mandates • HITL Escalation Approval • Telegram Biometry • Immutable SHA-256 Audit Log</div>
   </div>
   <div class="nav">
@@ -165,7 +165,7 @@
       <div style="flex:1.4;"><label>Allowed Delivery Address</label><input id="address" value="Tbilisi, Rustaveli Ave 12" /></div>
     </div>
     <div class="row">
-      <button class="green" onclick="createMandate(60, 40)">Create ZariCart Mandate (40/60 GEL)</button>
+      <button class="green" onclick="createMandate(60, 40)">Create 1nabiji Mandate (40/60 GEL)</button>
       <button class="ghost" onclick="createMandate(50, 50)">1nabiji Preset (50 GEL)</button>
     </div>
     <pre id="mandateOut">{}</pre>
@@ -247,7 +247,7 @@ async function createMandate(daily, autoLim) {
     }),
   });
   const d = await r.json();
-  if (d.mandate_id) localStorage.setItem("zaricart_mandate_id", d.mandate_id);
+  if (d.mandate_id) localStorage.setItem("1nabiji_mandate_id", d.mandate_id);
   document.getElementById("mandateOut").textContent = JSON.stringify(d, null, 2);
 }
 

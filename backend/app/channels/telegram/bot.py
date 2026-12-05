@@ -34,7 +34,7 @@ STATIC_INDEX = Path(
 ) / "index.html"
 TUNNEL_URL_PATTERN = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 
-logger = logging.getLogger("zaricart.telegram")
+logger = logging.getLogger("1nabiji.telegram")
 
 RUNTIME_WEBAPP_URL: str = ""
 _BOT_INSTANCE: Any = None

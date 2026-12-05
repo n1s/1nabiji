@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse
 from app.channels.telegram import bot as tg_bot
 from app.channels.telegram.router import router as tg_api_router
 
-logger = logging.getLogger("zaricart.telegram.runner")
+logger = logging.getLogger("1nabiji.telegram.runner")
 
 
 async def _start_auto_tunnel(port: int):

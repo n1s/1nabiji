@@ -13,7 +13,7 @@ import aiohttp
 
 from merchant.models import LocalizedText
 
-logger = logging.getLogger("zaricart.merchant.translator")
+logger = logging.getLogger("1nabiji.merchant.translator")
 
 _KA_RE = re.compile(r"[\u10A0-\u10FF]")
 _RU_RE = re.compile(r"[\u0400-\u04FF]")

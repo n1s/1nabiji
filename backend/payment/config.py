@@ -55,7 +55,7 @@ class PaymentSettings(BaseModel):
     ).strip()
 
     tbc_callback_secret: str = os.getenv(
-        "TBC_CALLBACK_SECRET", "zaricart-tbc-callback-secret-2026"
+        "TBC_CALLBACK_SECRET", "1nabiji-tbc-callback-secret-2026"
     )
     default_rec_id: str = os.getenv("TBC_DEFAULT_REC_ID", "rec_tbc_family_4421")
     async_settle_delay_sec: float = float(

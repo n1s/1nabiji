@@ -141,13 +141,13 @@ def _setup_isolated_live_apps(tmp_dir: Path) -> tuple[TestClient, TestClient, Gu
 
 
 def run_live_smoke() -> None:
-    print("=== ZariCart Stage 3 Live Verification (Groq Qwen3.8 + NBG + Merchant + Guard) ===")
+    print("=== 1nabiji Stage 3 Live Verification (Groq Qwen3.8 + NBG + Merchant + Guard) ===")
     print(f"Configured LLM model: {guard_settings.guard_llm_model}")
     print(f"Configured LLM base : {guard_settings.openai_base_url}")
     print(f"API key loaded      : {'YES' if guard_settings.openai_api_key else 'NO'}")
     print()
 
-    with tempfile.TemporaryDirectory(prefix="zaricart_live_smoke_", ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(prefix="1nabiji_live_smoke_", ignore_cleanup_errors=True) as tmp:
         mc, gc, db = _setup_isolated_live_apps(Path(tmp))
 
         # 1. Health & Live NBG FX

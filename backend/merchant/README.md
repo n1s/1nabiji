@@ -1,4 +1,4 @@
-# ZariCart (Zari-Shopi) — Merchant MCP + UCP Server (Stage 2)
+# 1nabiji — Merchant MCP + UCP Server (Stage 2)
 
 Python FastAPI server providing:
 1. **Unauthenticated Live Wolt Search & Menu (`erlaufer/wolt-mcp` mechanics)** across Tbilisi supermarkets (Carrefour Georgia, Goodwill Georgia, Agrohub Georgia, Wolt Market, plus merged local `2nabiji_ge`) without login or account binding.

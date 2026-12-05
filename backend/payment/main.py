@@ -31,7 +31,7 @@ STATIC_UI = Path(__file__).resolve().parent / "static" / "index.html"
 service = PaymentService()
 
 app = FastAPI(
-    title="ZariCart Payment — Rail 1 (TBC Sandbox GEL)",
+    title="1nabiji Payment — Rail 1 (TBC Sandbox GEL)",
     description=(
         "Autonomous TBC Bank GEL payment & refund rail. Rejects every request without "
         "a Guard-signed Ed25519 token, enforces idempotency_key anti-double-charge, "
@@ -76,7 +76,7 @@ async def payment_ui() -> FileResponse:
 @app.get("/")
 async def root() -> dict[str, Any]:
     return {
-        "service": "ZariCart Payment Rail 1 (Live Flitt GEL + TBC Sandbox)",
+        "service": "1nabiji Payment Rail 1 (Live Flitt GEL + TBC Sandbox)",
         "endpoints": {
             "ui": "/ui",
             "health": "/health",

@@ -1,1 +1,1 @@
-"""Unified Modular Monolith Entrypoint for ZariCart / 1nabiji (PRD.md §3)."""
+"""Unified Modular Monolith Entrypoint for 1nabiji (PRD.md §3)."""

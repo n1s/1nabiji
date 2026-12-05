@@ -1,4 +1,4 @@
-# ZariCart Payment — Rail 1: Live Flitt (GEL) + TBC Sandbox (Port 8005)
+# 1nabiji Payment — Rail 1: Live Flitt (GEL) + TBC Sandbox (Port 8005)
 
 Stage 4 Payment execution service enforcing Guard Ed25519 tokens and executing live GEL payments through **Georgian Flitt Gateway** (`https://pay.flitt.com`) + **TBC Developer Portal** OAuth/FX.
 

@@ -1,1 +1,1 @@
-"""ZariCart (Zari-Shopi) Merchant MCP + UCP Server package."""
+"""1nabiji Merchant MCP + UCP Server package."""

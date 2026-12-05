@@ -8,7 +8,7 @@ import aiohttp
 
 from payment.config import settings
 
-logger = logging.getLogger("zaricart.payment.flitt")
+logger = logging.getLogger("1nabiji.payment.flitt")
 
 
 def build_flitt_signature(secret_key: str, params: dict[str, Any]) -> str:
@@ -133,7 +133,7 @@ class FlittGatewayClient:
         order_id: str,
         amount_tetri: int,
         reverse_id: str = "",
-        comment: str = "ZariCart Guard-approved refund",
+        comment: str = "1nabiji Guard-approved refund",
         currency: str = "GEL",
     ) -> dict[str, Any]:
         params: dict[str, Any] = {

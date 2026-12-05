@@ -49,7 +49,7 @@ class Settings(BaseModel):
 
     # UCP Cart Mandate signing secret (HMAC-SHA256 for canonical Cart Mandate)
     ucp_mandate_secret: str = os.getenv(
-        "UCP_MANDATE_SECRET", "zaricart-dev-merchant-ucp-secret-2026"
+        "UCP_MANDATE_SECRET", "1nabiji-dev-merchant-ucp-secret-2026"
     )
     cart_mandate_ttl_sec: int = int(os.getenv("CART_MANDATE_TTL_SEC", "900"))
     default_delivery_fee_tetri: int = int(

@@ -20,7 +20,7 @@ from agent.models import (
 )
 from agent.quarantine import QuarantineExtractor
 
-logger = logging.getLogger("zaricart.agent.planner")
+logger = logging.getLogger("1nabiji.agent.planner")
 
 _KA_CHARS = re.compile(r"[\u10A0-\u10FF]")
 _RU_CHARS = re.compile(r"[\u0400-\u04FF]")
@@ -76,7 +76,7 @@ _QUERY_SYNONYMS: dict[str, str] = {
     "ჩაი": "tea",
 }
 
-PLANNER_SYSTEM_PROMPT = """You are ZariCart / 1nabiji, a warm, respectful Georgian-speaking grocery assistant helping an elderly parent shop safely.
+PLANNER_SYSTEM_PROMPT = """You are 1nabiji, a warm, respectful Georgian-speaking grocery assistant helping an elderly parent shop safely.
 
 HARD SECURITY RULES:
 1. You ONLY see Quarantine-sanitized product facts (`QuarantinedProduct`). Raw merchant descriptions are stripped before reaching you.

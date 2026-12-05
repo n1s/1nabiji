@@ -49,7 +49,7 @@ ucp_service = UCPService(wolt_client, cache)
 mcp_server = MerchantMCPServer(cache, wolt_client, ucp_service)
 
 app = FastAPI(
-    title="ZariCart Merchant MCP + UCP Server",
+    title="1nabiji Merchant MCP + UCP Server",
     description=(
         "Unauthenticated live Wolt Tbilisi product/venue search with automatic JSON "
         "caching (cache.json fallback), test malicious prompt-injection store, and "
@@ -105,7 +105,7 @@ async def test_ui() -> FileResponse:
 @app.get("/")
 async def root() -> dict[str, Any]:
     return {
-        "service": "ZariCart Merchant MCP + UCP Server",
+        "service": "1nabiji Merchant MCP + UCP Server",
         "canonical_merchants": list(CANONICAL_MERCHANTS.keys()),
         "endpoints": {
             "ui": "/ui",

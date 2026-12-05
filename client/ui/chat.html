@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ZariCart / 1nabiji — სასურსათო ასისტენტი (/chat)</title>
+  <title>1nabiji — სასურსათო ასისტენტი (/chat)</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -156,7 +156,7 @@
 <body>
 <header>
   <div>
-    <h1>🛒 ZariCart / 1nabiji — ასისტენტი (/chat)</h1>
+    <h1>🛒 1nabiji — ასისტენტი (/chat)</h1>
     <div class="sub">ქართული ხმოვანი/ტექსტური შოპინგ-აგენტი • Dual-LLM Quarantine • Policy/Guard Enforcement</div>
   </div>
   <div class="nav">
@@ -251,7 +251,7 @@ let audioChunks = [];
 
 function getMandateId() {
   const inp = document.getElementById("mandateIdInput").value.trim();
-  return inp || localStorage.getItem("zaricart_mandate_id") || "";
+  return inp || localStorage.getItem("1nabiji_mandate_id") || "";
 }
 
 function syncMandateBadge() {
@@ -293,7 +293,7 @@ function renderBasket(data) {
   const box = document.getElementById("basketBox");
   const btn = document.getElementById("confirmBtn");
   if (data.mandate_id) {
-    localStorage.setItem("zaricart_mandate_id", data.mandate_id);
+    localStorage.setItem("1nabiji_mandate_id", data.mandate_id);
     syncMandateBadge();
   }
   if (!data.basket) {

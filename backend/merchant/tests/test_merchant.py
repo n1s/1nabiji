@@ -376,7 +376,7 @@ def test_mcp_json_rpc_endpoints(isolated_client: TestClient) -> None:
         json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
     )
     assert init_res.status_code == 200
-    assert init_res.json()["result"]["serverInfo"]["name"] == "zaricart-wolt-mcp"
+    assert init_res.json()["result"]["serverInfo"]["name"] == "1nabiji-wolt-mcp"
 
     tools_res = isolated_client.post(
         "/mcp",

@@ -21,7 +21,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
-logger = logging.getLogger("zaricart.merge")
+logger = logging.getLogger("1nabiji.merge")
 
 DEFAULT_2NABIJI_ZIP = Path(
     r"C:\Users\Костя\Downloads\2nabiji-20261205T111600Z-1-001.zip"

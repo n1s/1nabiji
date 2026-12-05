@@ -38,7 +38,7 @@ STATIC_UI = Path(__file__).resolve().parent / "static" / "index.html"
 firewall = GuardFirewall()
 
 app = FastAPI(
-    title="ZariCart Guard (Agent Firewall) + OpenAI Guard LLM",
+    title="1nabiji Guard (Agent Firewall) + OpenAI Guard LLM",
     description=(
         "Independent deterministic Agent Firewall with Ed25519 AP2 Mandates, "
         "live NBG GEL/USD FX feed, canonical Merchant verification, OpenAI SDK "
@@ -80,7 +80,7 @@ async def guard_ui() -> FileResponse:
 @app.get("/")
 async def root() -> dict[str, Any]:
     return {
-        "service": "ZariCart Guard (Agent Firewall)",
+        "service": "1nabiji Guard (Agent Firewall)",
         "endpoints": {
             "ui": "/ui",
             "health": "/health",

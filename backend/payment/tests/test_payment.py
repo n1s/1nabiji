@@ -346,7 +346,7 @@ def test_refund_requires_guard_token_and_executes_partial_and_full_cancel(stack)
     # UI returns 200
     ui = stack.pc.get("/ui")
     assert ui.status_code == 200
-    assert "ZariCart Payment" in ui.text
+    assert "1nabiji Payment" in ui.text
 
 
 def test_flitt_signature_and_gateway_flow(stack, monkeypatch: pytest.MonkeyPatch):

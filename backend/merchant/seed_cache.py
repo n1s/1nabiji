@@ -8,7 +8,7 @@ from merchant.config import CANONICAL_MERCHANTS, settings
 from merchant.wolt_client import WoltClient
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("zaricart.seed_cache")
+logger = logging.getLogger("1nabiji.seed_cache")
 
 SEED_QUERIES = [
     # English grocery essentials

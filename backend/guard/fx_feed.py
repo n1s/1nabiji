@@ -11,7 +11,7 @@ from guard.audit_log import GuardDatabase
 from guard.config import settings
 from guard.models import FXQuote
 
-logger = logging.getLogger("zaricart.guard.fx")
+logger = logging.getLogger("1nabiji.guard.fx")
 
 
 class NBGFeedService:

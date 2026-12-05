@@ -10,7 +10,7 @@ import aiohttp
 from payment.config import settings
 from payment.flitt_client import FlittGatewayClient, map_flitt_status_to_internal
 
-logger = logging.getLogger("zaricart.payment.tbc")
+logger = logging.getLogger("1nabiji.payment.tbc")
 
 
 class TBCSandboxClient:
@@ -218,7 +218,7 @@ class TBCSandboxClient:
         # Priority 2: Live Georgian Flitt Payment Gateway (GEL, real HTTP API on pay.flitt.com)
         if self.flitt.is_configured:
             amount_tetri = max(1, int(round(amount_gel * 100)))
-            desc = f"ZariCart {extra or merchant_payment_id}"
+            desc = f"1nabiji {extra or merchant_payment_id}"
             try:
                 if checkout_mode == "hosted_url":
                     flitt_res = await self.flitt.create_checkout_url(
@@ -350,7 +350,7 @@ class TBCSandboxClient:
         *,
         order_id: str | None = None,
         reverse_id: str = "",
-        reason: str = "ZariCart Guard-approved refund",
+        reason: str = "1nabiji Guard-approved refund",
     ) -> dict[str, Any]:
         """Execute live Flitt /api/reverse/order_id, TBC /cancel, or local sandbox refund."""
         new_status = (

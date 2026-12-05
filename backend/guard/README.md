@@ -1,4 +1,4 @@
-# ZariCart Guard — Deterministic Agent Firewall + OpenAI SDK Guard LLM (Port 8004)
+# 1nabiji Guard — Deterministic Agent Firewall + OpenAI SDK Guard LLM (Port 8004)
 
 Independent security & policy layer between the Planner Agent, Merchant Service (`:8003`), and Payment/Escrow Rails (`tbc_sandbox_gel` / `solana_x402_escrow`).
 

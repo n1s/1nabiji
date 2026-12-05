@@ -57,7 +57,7 @@ def _include_app_routes(
 
 def create_monolith_app() -> FastAPI:
     monolith = FastAPI(
-        title="ZariCart / 1nabiji — Unified Mandate-Guarded Grocery Agent",
+        title="1nabiji — Unified Mandate-Guarded Grocery Agent",
         description=(
             "Modular monolith combining Store (Wolt + 2Nabiji + UCP + MCP), "
             "Policy & Guard Firewall (Ed25519 AP2 + NBG FX + Guard LLM + SHA-256 Audit), "
@@ -175,11 +175,11 @@ def create_monolith_app() -> FastAPI:
     async def home() -> HTMLResponse:
         return HTMLResponse(
             """
-            <!DOCTYPE html><html><head><meta charset="utf-8"><title>ZariCart / 1nabiji</title>
+            <!DOCTYPE html><html><head><meta charset="utf-8"><title>1nabiji</title>
             <style>body{font-family:Inter,system-ui,sans-serif;background:#0b1020;color:#eef3ff;padding:40px;max-width:820px;margin:auto}
             a{color:#38bdf8;text-decoration:none;font-weight:600} .card{background:#131b31;border:1px solid #2a375c;border-radius:12px;padding:18px;margin:12px 0}</style>
             </head><body>
-            <h1>🛡️ ZariCart / 1nabiji — Unified Modular Monolith</h1>
+            <h1>🛡️ 1nabiji — Unified Modular Monolith</h1>
             <div class="card"><a href="/chat">🛒 /chat — Parent Voice/Text Grocery Agent + Vision Refund</a></div>
             <div class="card"><a href="/approve">👨‍👩‍👧 /approve — Family AP2 Mandates, HITL Approval &amp; Audit Log</a></div>
             <div class="card"><a href="/api/channels/telegram/biometry">👆 /api/channels/telegram/biometry — Telegram Fingerprint Mini App</a></div>

@@ -177,7 +177,7 @@ class MerchantMCPServer:
                     "protocolVersion": MCP_PROTOCOL_VERSION,
                     "capabilities": {"tools": {"listChanged": False}, "resources": {}},
                     "serverInfo": {
-                        "name": "zaricart-wolt-mcp",
+                        "name": "1nabiji-wolt-mcp",
                         "version": "1.0.0",
                     },
                 },

@@ -8,7 +8,7 @@ from openai import AsyncOpenAI
 from agent.config import settings
 from agent.models import TranscribeResponse
 
-logger = logging.getLogger("zaricart.agent.voice")
+logger = logging.getLogger("1nabiji.agent.voice")
 
 
 class GroqSpeechClient:
