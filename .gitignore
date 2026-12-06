@@ -68,6 +68,7 @@ backend/merchant/translations.json
 # Media / IDE
 media/
 uploads/
+demo_clips/
 *.wav
 *.mp3
 *.ogg

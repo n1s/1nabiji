@@ -11,6 +11,7 @@ import {
   getMandateId,
   getSolanaStatus,
   listAudit,
+  listAuditFriendly,
   listCards,
   listHitl,
   listMandates,
@@ -19,7 +20,7 @@ import {
   setMandateId,
   submitRefundOrDispute,
   topUpSolana,
-} from "/static/api.js";
+} from "/static/api.js?v=20261206_3";
 
 const I18N = {
   ka: {
@@ -29,7 +30,7 @@ const I18N = {
     tabLimits: "ლიმიტები",
     tabApprovals: "დადასტურებები",
     tabOrders: "შეკვეთები",
-    tabAudit: "აუდიტი",
+    tabAudit: "უსაფრთხოება",
     tabCategories: "კატეგორიები",
     tabShops: "მაღაზიები",
     tabCard: "ბარათები",
@@ -44,9 +45,11 @@ const I18N = {
     refundCap: "ავტო-დაბრუნების ლიმიტი",
     refundCapHint: "მაქსიმალური თანხა ავტომატური დაბრუნებისთვის",
     payRailLabel: "გადახდის მეთოდი",
-    payRailHint: "საბანკო ბარათი ან საოჯახო ანგარიში (Solana Devnet USDC)",
-    railOptionCard: "საბანკო ბარათი (TBC)",
-    railOptionFamily: "საოჯახო ანგარიში (Solana USDC)",
+    payRailHint: "აირჩიეთ ძირითადი გადახდის საშუალება",
+    railOptionCard: "საბანკო ბარათი",
+    railOptionFamily: "საოჯახო ანგარიში",
+    topUpSmall: "+ 65 ₾",
+    topUpBig: "+ 130 ₾",
     openDispute: "დავის გახსნა",
     disputeTitle: "დავის გახსნა და დაბრუნება",
     disputeOrderLabel: "შეკვეთის ნომერი",
@@ -55,7 +58,7 @@ const I18N = {
     disputePhotoLabel: "ფოტო (არასავალდებულო)",
     disputeSubmit: "დავის გაგზავნა",
     disputeSending: "მოწმდება…",
-    signEscrowDispute: "ხელმოწერა 2-of-3 (Child + Guard)",
+    signEscrowDispute: "ხელმოწერა და დაბრუნება",
     back: "უკან",
     approvalsHeading: "ელოდება დადასტურებას",
     approvalsSub: "შეკვეთები, რომლებმაც გადააჭარბა ავტო-ლიმიტს.",
@@ -66,23 +69,33 @@ const I18N = {
     shopsHeading: "ნებადართული მაღაზიები",
     shopsSub: "მინიმუმ ერთი მაღაზია უნდა იყოს არჩეული.",
     cardHeading: "საბანკო ბარათები",
-    cardSub: "ნაჩვენებია მხოლოდ ბოლო 4 ციფრი (Sandbox).",
+    cardSub: "ნაჩვენებია მხოლოდ მიბმული ბარათის ბოლო 4 ციფრი.",
     approve: "დადასტურება",
     decline: "უარყოფა",
     saved: "შენახულია",
     emptyApprovals: "მოთხოვნები არ არის.",
     emptyOrders: "შეკვეთები ჯერ არ არის.",
     emptyCards: "ბარათები ჯერ არ არის დამატებული.",
-    unfreezeBtn: "ლიმიტის გაცემა (25 USDC)",
-    freezeBtn: "გაყინვა (Freeze)",
-    auditHeading: "აუდიტი და უსაფრთხოება",
-    auditSub: "დაბლოკილი შეტევები და SHA-256 აუდიტის ჯაჭვი.",
-    auditIntact: "აუდიტის ჯაჭვი მთელია ✅",
-    auditBroken: "აუდიტის ჯაჭვი დარღვეულია ❌",
-    blockedLabel: (n) => `დაბლოკილი შეტევა: ${n}`,
+    unfreezeBtn: "განბლოკვა",
+    freezeBtn: "გაყინვა",
+    auditHeading: "უსაფრთხოების ჟურნალი",
+    auditSub: "შემოწმებული ოპერაციები და დაბლოკილი მცდელობები.",
+    auditIntact: "ყველა ოპერაცია დაცულია ✅",
+    auditBroken: "საჭიროებს შემოწმებას ⚠️",
+    blockedLabel: (n) => `დაბლოკილი მცდელობა: ${n}`,
     walletFrozen: "ანგარიში გაყინულია",
     walletActive: "ანგარიში აქტიურია",
-    delegateLimit: "დელეგატის ლიმიტი",
+    delegateLimit: "ხელმისაწვდომი ლიმიტი",
+    stPending: "ელოდება დადასტურებას",
+    stApproved: "დადასტურებულია",
+    stDeclined: "უარყოფილია",
+    stPaid: "გადახდილია",
+    stRefunded: "დაბრუნებულია",
+    receiptLink: "ქვითარი ↗",
+    cardActive: "აქტიური",
+    bioOnlyTg: "დადასტურება თითის ანაბეჭდით მუშაობს მხოლოდ Telegram Mini App-ში.",
+    bioCancelled: "ბიომეტრიული შემოწმება გაუქმდა ან ვერ მოხერხდა.",
+    bioPrompt: (amt) => `დაადასტურეთ შეკვეთა: ${amt}`,
   },
   ru: {
     pageTitle: "1nabiji — Кабинет семьи",
@@ -91,7 +104,7 @@ const I18N = {
     tabLimits: "Лимиты",
     tabApprovals: "Подтверждения",
     tabOrders: "Заказы",
-    tabAudit: "Аудит",
+    tabAudit: "Безопасность",
     tabCategories: "Категории",
     tabShops: "Магазины",
     tabCard: "Карты",
@@ -106,9 +119,11 @@ const I18N = {
     refundCap: "Лимит авто-возврата",
     refundCapHint: "Максимальный возврат без ручной проверки",
     payRailLabel: "Способ оплаты по умолчанию",
-    payRailHint: "Банковская карта или семейный счёт (Solana Devnet USDC)",
-    railOptionCard: "Банковская карта (TBC)",
-    railOptionFamily: "Семейный счёт (Solana USDC)",
+    payRailHint: "Выберите основной способ оплаты",
+    railOptionCard: "Банковская карта",
+    railOptionFamily: "Семейный счёт",
+    topUpSmall: "+ 65 ₾",
+    topUpBig: "+ 130 ₾",
     openDispute: "Открыть спор",
     disputeTitle: "Открытие спора и возврат",
     disputeOrderLabel: "Номер заказа",
@@ -117,7 +132,7 @@ const I18N = {
     disputePhotoLabel: "Фото (необязательно)",
     disputeSubmit: "Отправить спор",
     disputeSending: "Проверяем…",
-    signEscrowDispute: "Подписать спор 2-of-3 (Child + Guard)",
+    signEscrowDispute: "Подтвердить возврат",
     back: "Назад",
     approvalsHeading: "Ожидают подтверждения",
     approvalsSub: "Заказы, превысившие лимит автоматической оплаты.",
@@ -128,23 +143,33 @@ const I18N = {
     shopsHeading: "Разрешённые магазины",
     shopsSub: "Должен остаться хотя бы один активный магазин.",
     cardHeading: "Платёжные карты",
-    cardSub: "Показываются только последние 4 цифры привязанных карт (Sandbox).",
+    cardSub: "Показываются только последние 4 цифры привязанных карт.",
     approve: "Одобрить",
     decline: "Отклонить",
     saved: "Сохранено",
     emptyApprovals: "Нет запросов, ожидающих подтверждения.",
     emptyOrders: "Заказов пока нет.",
     emptyCards: "Привязанных карт пока нет.",
-    unfreezeBtn: "Выдать лимит (25 USDC)",
-    freezeBtn: "Заморозить (Freeze)",
-    auditHeading: "Аудит и безопасность",
-    auditSub: "Заблокированные атаки и целостность SHA-256 цепочки.",
-    auditIntact: "Хэш-цепочка аудита цела ✅",
-    auditBroken: "Цепочка аудита нарушена ❌",
-    blockedLabel: (n) => `Заблокировано атак: ${n}`,
+    unfreezeBtn: "Разморозить",
+    freezeBtn: "Заморозить",
+    auditHeading: "Журнал безопасности",
+    auditSub: "Проверенные операции и остановленные попытки.",
+    auditIntact: "Все операции защищены ✅",
+    auditBroken: "Требуется проверка журнала ⚠️",
+    blockedLabel: (n) => `Остановлено попыток: ${n}`,
     walletFrozen: "Счёт заморожен",
     walletActive: "Счёт активен",
-    delegateLimit: "Лимит делегата",
+    delegateLimit: "Доступный лимит",
+    stPending: "Ожидает подтверждения",
+    stApproved: "Одобрено",
+    stDeclined: "Отклонено",
+    stPaid: "Оплачено",
+    stRefunded: "Возвращён",
+    receiptLink: "Квитанция ↗",
+    cardActive: "Активна",
+    bioOnlyTg: "Подтверждение отпечатком пальца доступно только в Telegram Mini App.",
+    bioCancelled: "Проверка отпечатка отменена или не пройдена.",
+    bioPrompt: (amt) => `Подтвердите заказ на ${amt}`,
   },
   en: {
     pageTitle: "1nabiji — Family Panel",
@@ -153,7 +178,7 @@ const I18N = {
     tabLimits: "Limits",
     tabApprovals: "Approvals",
     tabOrders: "Orders",
-    tabAudit: "Audit",
+    tabAudit: "Security",
     tabCategories: "Categories",
     tabShops: "Shops",
     tabCard: "Cards",
@@ -167,10 +192,12 @@ const I18N = {
     ordersPerDayHint: "Maximum number of orders per day",
     refundCap: "Auto-refund cap",
     refundCapHint: "Maximum automatic refund without manual review",
-    payRailLabel: "Default payment rail",
-    payRailHint: "Bank card or Family account (Solana Devnet USDC)",
-    railOptionCard: "Bank card (TBC)",
-    railOptionFamily: "Family account (Solana USDC)",
+    payRailLabel: "Default payment method",
+    payRailHint: "Choose your primary payment method",
+    railOptionCard: "Bank card",
+    railOptionFamily: "Family account",
+    topUpSmall: "+ 65 ₾",
+    topUpBig: "+ 130 ₾",
     openDispute: "Open dispute",
     disputeTitle: "Open dispute & refund",
     disputeOrderLabel: "Order ID",
@@ -179,7 +206,7 @@ const I18N = {
     disputePhotoLabel: "Photo (optional)",
     disputeSubmit: "Submit dispute",
     disputeSending: "Checking…",
-    signEscrowDispute: "Sign dispute 2-of-3 (Child + Guard)",
+    signEscrowDispute: "Confirm refund",
     back: "Back",
     approvalsHeading: "Waiting for approval",
     approvalsSub: "Orders that exceeded the automatic limit.",
@@ -190,23 +217,33 @@ const I18N = {
     shopsHeading: "Allowed shops",
     shopsSub: "At least one shop must remain active.",
     cardHeading: "Payment cards",
-    cardSub: "Only last 4 digits are displayed (Sandbox).",
+    cardSub: "Only the last 4 digits of linked cards are shown.",
     approve: "Approve",
     decline: "Decline",
     saved: "Saved",
     emptyApprovals: "No pending approvals.",
     emptyOrders: "No orders yet.",
     emptyCards: "No saved cards yet.",
-    unfreezeBtn: "Approve limit (25 USDC)",
-    freezeBtn: "Emergency Freeze",
-    auditHeading: "Audit & Security",
-    auditSub: "Blocked attacks and SHA-256 audit hash chain.",
-    auditIntact: "Audit chain intact ✅",
-    auditBroken: "Audit chain tampered ❌",
-    blockedLabel: (n) => `Blocked attacks: ${n}`,
-    walletFrozen: "Wallet frozen",
-    walletActive: "Wallet active",
-    delegateLimit: "Delegate allowance",
+    unfreezeBtn: "Unfreeze",
+    freezeBtn: "Freeze",
+    auditHeading: "Security log",
+    auditSub: "Verified activity and stopped attempts.",
+    auditIntact: "All activity verified ✅",
+    auditBroken: "Needs attention ⚠️",
+    blockedLabel: (n) => `Stopped attempts: ${n}`,
+    walletFrozen: "Account frozen",
+    walletActive: "Account active",
+    delegateLimit: "Available limit",
+    stPending: "Waiting for approval",
+    stApproved: "Approved",
+    stDeclined: "Declined",
+    stPaid: "Paid",
+    stRefunded: "Refunded",
+    receiptLink: "Receipt ↗",
+    cardActive: "Active",
+    bioOnlyTg: "Fingerprint approval is only available inside the Telegram Mini App.",
+    bioCancelled: "Biometric verification was cancelled or failed.",
+    bioPrompt: (amt) => `Approve order for ${amt}`,
   },
 };
 
@@ -254,19 +291,55 @@ function switchTab(tabName) {
   if (tabName === "card") loadCards();
 }
 
+const CATEGORY_NAMES = {
+  ka: { alcohol: "ალკოჰოლი", tobacco: "თამბაქო", gift_card: "სასაჩუქრე ბარათები", electronics: "ელექტრონიკა", pharmacy: "აფთიაქი" },
+  ru: { alcohol: "Алкоголь", tobacco: "Табак", gift_card: "Подарочные карты", electronics: "Электроника", pharmacy: "Аптека" },
+  en: { alcohol: "Alcohol", tobacco: "Tobacco", gift_card: "Gift cards", electronics: "Electronics", pharmacy: "Pharmacy" },
+};
+
+const SHOP_NAMES = {
+  carrefour_ge: "Carrefour",
+  goodwill_ge: "Goodwill",
+  agrohub_ge: "Agrohub",
+  wolt_market_ge: "Wolt Market",
+  "2nabiji_ge": "2Nabiji",
+};
+
+function catLabel(c) {
+  return (CATEGORY_NAMES[lang] && CATEGORY_NAMES[lang][c]) || c;
+}
+
+function shopLabel(s) {
+  return SHOP_NAMES[s] || s.replace(/_ge$/, "").replace(/_/g, " ");
+}
+
+function humanStatusLabel(s) {
+  const u = String(s || "").toUpperCase();
+  if (u === "PENDING") return tr().stPending;
+  if (u === "APPROVED" || u === "AUTO_APPROVED") return tr().stApproved;
+  if (u === "DECLINED" || u === "REJECTED" || u === "DENIED") return tr().stDeclined;
+  if (u === "SUCCEEDED" || u === "PAID") return tr().stPaid;
+  if (u === "REFUNDED") return tr().stRefunded;
+  return s;
+}
+
+function railLabel(r) {
+  return r === "solana_x402_escrow" ? tr().railOptionFamily : tr().railOptionCard;
+}
+
 async function loadWalletStatus() {
   const res = await getSolanaStatus();
   if (!res.ok || !res.data) return;
   const w = res.data;
   const gelEq = Number(w.gel_equivalent ?? 0).toFixed(2);
   const usdc = Number(w.usdc_balance ?? 0).toFixed(2);
-  el("walletGel").textContent = `${gelEq} ₾ (${usdc} USDC)`;
+  const sol = Number(w.sol_balance ?? 0).toFixed(4);
+  const delSol = Number(w.delegate_sol_balance ?? 0).toFixed(3);
+  const escUsdc = Number(w.escrow_usdc_balance ?? 0).toFixed(2);
+  el("walletGel").innerHTML = `${gelEq} ₾ <span style="font-size:0.7em;font-weight:600;color:var(--ink-muted)">(${usdc} USDC)</span> &nbsp;·&nbsp; <span style="color:#7c3aed">${sol} SOL</span>`;
   const stateTxt = w.frozen ? tr().walletFrozen : tr().walletActive;
-  const allowTxt = `${tr().delegateLimit}: ${Number(w.delegated_allowance_usdc ?? 0).toFixed(2)} USDC (${Number(w.delegated_allowance_gel ?? 0).toFixed(2)} ₾)`;
+  const allowTxt = `${tr().delegateLimit}: ${Number(w.delegated_allowance_gel ?? 0).toFixed(2)} ₾ (${Number(w.delegated_allowance_usdc ?? 0).toFixed(2)} USDC) · Gas: ${delSol} SOL · Escrow: ${escUsdc} USDC`;
   el("walletSub").textContent = `${stateTxt} · ${allowTxt}`;
-  el("walletMeta").innerHTML = w.owner_explorer_url
-    ? `Owner: <span class="mono">${esc(w.child_owner_pubkey)}</span> · <a href="${esc(w.owner_explorer_url)}" target="_blank" rel="noopener">Solana Explorer ↗</a>`
-    : `Owner: <span class="mono">${esc(w.child_owner_pubkey || "")}</span>`;
 }
 
 async function loadMandate() {
@@ -302,7 +375,7 @@ function renderMandate() {
   el("v-orders").textContent = String(mandate.max_orders_per_day ?? 2);
   el("v-refund").textContent = gel(mandate.auto_refund_limit_gel);
   el("railSelect").value = mandate.payment_rail || "tbc_sandbox_gel";
-  el("limitsNote").textContent = `Mandate ID: ${mandate.mandate_id} · Rail: ${mandate.payment_rail || "tbc_sandbox_gel"}`;
+  el("limitsNote").textContent = "";
 
   // Categories
   const blocked = new Set(mandate.categories_blocked || []);
@@ -311,7 +384,7 @@ function renderMandate() {
   for (const cat of ALL_CATEGORIES) {
     const btn = document.createElement("button");
     btn.className = "toggle-chip" + (blocked.has(cat) ? " blocked" : "");
-    btn.textContent = (blocked.has(cat) ? "✕ " : "") + cat;
+    btn.textContent = (blocked.has(cat) ? "✕ " : "") + catLabel(cat);
     btn.addEventListener("click", async () => {
       if (blocked.has(cat)) blocked.delete(cat);
       else blocked.add(cat);
@@ -327,7 +400,7 @@ function renderMandate() {
   for (const s of ALL_SHOPS) {
     const btn = document.createElement("button");
     btn.className = "toggle-chip" + (shops.has(s) ? " active" : "");
-    btn.textContent = s.replace(/_ge$/, "").replace(/_/g, " ");
+    btn.textContent = shopLabel(s);
     btn.addEventListener("click", async () => {
       if (shops.has(s) && shops.size <= 1) return;
       if (shops.has(s)) shops.delete(s);
@@ -348,6 +421,49 @@ async function savePatch(patch) {
   } else {
     toast("Error updating mandate");
   }
+}
+
+function requireTelegramBiometricApproval(amountText) {
+  return new Promise((resolve) => {
+    const wa = window.Telegram && window.Telegram.WebApp;
+    const bm = wa && wa.BiometricManager;
+    if (!wa || !bm) {
+      resolve({ ok: false, reason: tr().bioOnlyTg });
+      return;
+    }
+    const reason = tr().bioPrompt(amountText);
+    const runAuth = () => {
+      if (!bm.isBiometricAvailable) {
+        resolve({ ok: false, reason: tr().bioOnlyTg });
+        return;
+      }
+      const doAuth = () => {
+        bm.authenticate({ reason }, (authenticated, token) => {
+          if (authenticated) {
+            resolve({ ok: true, token: token || "" });
+          } else {
+            resolve({ ok: false, reason: tr().bioCancelled });
+          }
+        });
+      };
+      if (bm.isAccessGranted) {
+        doAuth();
+      } else {
+        bm.requestAccess({ reason }, (granted) => {
+          if (!granted) {
+            resolve({ ok: false, reason: tr().bioCancelled });
+            return;
+          }
+          doAuth();
+        });
+      }
+    };
+    if (bm.isInited) {
+      runAuth();
+    } else {
+      bm.init(() => runAuth());
+    }
+  });
 }
 
 let lastHitlFingerprint = "";
@@ -387,15 +503,15 @@ async function loadApprovals(force = false) {
     card.className = "list-card";
     card.innerHTML = `
       <div class="list-card-info">
-        <strong>${esc(venue)}${gel(total)} <span class="mono" style="font-size:12px;color:var(--ink-muted)">(${esc(id)})</span></strong>
+        <strong>${esc(venue)}${gel(total)}</strong>
         ${itemsSummary ? `<span style="color:var(--ink)">${esc(itemsSummary)}</span>` : ""}
-        <span>${esc(status)} · ${esc(formatTime(item.created_at))}</span>
+        <span>${esc(humanStatusLabel(status))} · ${esc(formatTime(item.created_at))}</span>
       </div>
       <div class="basket-actions">
         ${pending ? `
           <button class="btn btn-primary" data-act="approve">${esc(tr().approve)}</button>
           <button class="btn btn-danger-outline" data-act="decline">${esc(tr().decline)}</button>
-        ` : `<span class="status-tag ended">${esc(status)}</span>`}
+        ` : `<span class="status-tag ended">${esc(humanStatusLabel(status))}</span>`}
       </div>
     `;
     if (pending) {
@@ -406,6 +522,13 @@ async function loadApprovals(force = false) {
         appBtn.disabled = true;
         decBtn.disabled = true;
         try {
+          if (approve) {
+            const bio = await requireTelegramBiometricApproval(gel(total));
+            if (!bio.ok) {
+              toast(bio.reason || tr().bioCancelled, 4200);
+              return;
+            }
+          }
           const r = await decideHitl(id, { approve, biometricVerified: approve });
           if (r.ok) {
             toast(tr().saved);
@@ -463,12 +586,12 @@ async function loadOrders() {
     card.innerHTML = `
       <div class="list-card-info">
         <strong>${esc(p.order_id || p.pay_id)}</strong>
-        <span>${esc(p.status)} · ${esc(p.payment_rail || "tbc")} · ${esc(formatTime(p.created_at))}${expUrl ? ` · <a href="${esc(expUrl)}" target="_blank" rel="noopener">Explorer ↗</a>` : ""}</span>
+        <span>${esc(humanStatusLabel(p.status))} · ${esc(railLabel(p.payment_rail))} · ${esc(formatTime(p.created_at))}${expUrl ? ` · <a href="${esc(expUrl)}" target="_blank" rel="noopener">${esc(tr().receiptLink)}</a>` : ""}</span>
       </div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <div class="mono" style="font-weight:700">${gel(p.amount_gel)}</div>
         ${canDispute ? `<button class="btn" data-dispute-order="${esc(p.order_id || "")}">${esc(tr().openDispute)}</button>` : ""}
-        ${alreadyRefunded ? `<span class="status-tag ended">Refunded</span>` : ""}
+        ${alreadyRefunded ? `<span class="status-tag ended">${esc(tr().stRefunded)}</span>` : ""}
       </div>
     `;
     if (canDispute) {
@@ -562,9 +685,8 @@ async function submitDispute() {
   box.className = `dispute-result ${tone}`;
   const summary = lang === "ka" ? (d.vision_verdict?.summary_ka || d.reason) : d.reason;
   box.innerHTML = `
-    <strong>${esc(dec)}</strong>
+    <strong>${esc(humanStatusLabel(dec))}</strong>
     <span>${esc(summary || "")}</span>
-    ${d.dispute_dossier?.dispute_id ? `<span class="mono">Dispute ID: ${esc(d.dispute_dossier.dispute_id)}</span>` : ""}
   `;
 
   if (d.dispute_dossier || activeDisputePayment.payment_rail === "solana_x402_escrow") {
@@ -581,9 +703,9 @@ async function submitDispute() {
         amount_usdc: usdc,
         signer_roles: ["child", "guard"],
       });
-      toast(sr.ok ? tr().saved : "Escrow sign error");
+      toast(sr.ok ? tr().saved : "Error");
       if (sr.ok && sr.data?.explorer_url) {
-        box.innerHTML += `<a href="${esc(sr.data.explorer_url)}" target="_blank" rel="noopener">Solana Explorer ↗</a>`;
+        box.innerHTML += `<a href="${esc(sr.data.explorer_url)}" target="_blank" rel="noopener">${esc(tr().receiptLink)}</a>`;
       }
       loadOrders();
     });
@@ -594,16 +716,16 @@ async function submitDispute() {
 }
 
 async function loadAudit() {
-  const res = await listAudit(40);
+  const res = await listAuditFriendly(lang, 20);
   const banner = el("auditBanner");
   const wrap = el("auditList");
   wrap.innerHTML = "";
   if (!res.ok || !res.data) {
     banner.className = "audit-banner err";
-    banner.textContent = "Failed to load audit log";
+    banner.textContent = "—";
     return;
   }
-  const intact = Boolean(res.data.chain?.ok);
+  const intact = Boolean(res.data.intact);
   const blockedCount = Number(res.data.blocked_count ?? 0);
   banner.className = `audit-banner ${intact ? "ok" : "err"}`;
   banner.innerHTML = `
@@ -611,18 +733,17 @@ async function loadAudit() {
     <span>${esc(tr().blockedLabel(blockedCount))}</span>
   `;
 
-  const entries = Array.isArray(res.data.entries) ? res.data.entries : [];
-  for (const r of entries.slice(0, 25)) {
+  const items = Array.isArray(res.data.items) ? res.data.items : [];
+  for (const r of items) {
     const card = document.createElement("div");
     card.className = "list-card";
-    const det = r.details || {};
-    const reason = det.reason ? ` · ${String(det.reason).slice(0, 80)}` : "";
+    const detail = r.detail ? `${r.detail} · ` : "";
     card.innerHTML = `
       <div class="list-card-info">
-        <strong>${esc(r.action)} · ${esc(r.decision)}</strong>
-        <span>${esc(r.actor)}${esc(reason)} · ${esc(formatTime(r.timestamp || r.created_at))}</span>
+        <strong>${esc(r.title || "")}</strong>
+        <span>${esc(detail)}${esc(formatTime(r.timestamp))}</span>
       </div>
-      <span class="mono" style="font-size:11.5px;color:var(--ink-muted)">${esc(String(r.entry_hash || "").slice(0, 12))}</span>
+      <span class="status-tag ${r.tone === "ok" ? "active" : "ended"}">${esc(r.status || "")}</span>
     `;
     wrap.appendChild(card);
   }
@@ -643,7 +764,7 @@ async function loadCards() {
     card.innerHTML = `
       <div class="list-card-info">
         <strong>${esc(c.brand || "Card")} •••• ${esc(c.last4 || "0000")}</strong>
-        <span>${esc(c.provider || "Sandbox")} · ${esc(c.status || "active")}</span>
+        <span>${esc(tr().cardActive)}</span>
       </div>
     `;
     wrap.appendChild(card);
@@ -654,15 +775,12 @@ async function loadCards() {
 
 el("langSelect").addEventListener("change", (e) => {
   lang = e.target.value;
-  if (window.Telegram?.WebApp) {
-  try {
-    window.Telegram.WebApp.ready();
-    window.Telegram.WebApp.expand();
-  } catch {}
-}
-
-applyLanguage();
+  applyLanguage();
+  renderMandate();
   loadWalletStatus();
+  loadApprovals(true);
+  loadOrders();
+  loadAudit();
 });
 
 el("topUp25Btn").addEventListener("click", async () => {
