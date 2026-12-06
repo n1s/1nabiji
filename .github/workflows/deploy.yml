@@ -1,9 +1,9 @@
-# Deploy on every push to master: tests on the runner, deploy from a1 itself.
+# Deploy on every push to main: tests on the runner, deploy from a1 itself.
 #
 # a1 (dev.heybatumi.com) exposes public sshd on port 1337, so CI can SSH-push:
 #   1. `test` — full pytest suite on a GitHub runner
 #   2. `deploy` — SSH to a1 and run scripts/pull_deploy.sh, which deploys
-#      origin/master (now this push) with the version stamp.
+#      origin/main (now this push) with the version stamp.
 # A systemd timer on a1 (1nabiji-pull-deploy.timer) also runs pull_deploy.sh
 # every minute as a fallback, so a missed webhook still converges.
 #
@@ -12,14 +12,14 @@
 # (host/user/port are constants: 100.99.72.13 is a1's Tailscale IP, but the
 # public path is 129.159.10.237:1337 — same host as dev.heybatumi.com).
 
-name: Deploy (master)
+name: Deploy (main)
 
 on:
   push:
-    branches: [master]
+    branches: [main]
 
 concurrency:
-  group: deploy-master
+  group: deploy-main
   cancel-in-progress: false
 
 jobs:
