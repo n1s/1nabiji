@@ -1,0 +1,1 @@
+can you batch github action to trigger build and push deploy to cycle every 1min. theer was a lot of build triggered in one short time. waste of compute
