@@ -29,6 +29,9 @@ from typing import Any, Final
 import httpx
 
 DEFAULT_CLEF_BASE_URL: Final[str] = "https://clef.n1s.workers.dev"
+# The worker pins `env.AI.run("@cf/cloudflare/clef-flash", ...)` server-side, so this
+# value is descriptive only: changing it here (or via env) does NOT switch models.
+# To use clef-omni or clef, change the worker in ~/git/classifier-worker and deploy.
 DEFAULT_CLEF_MODEL: Final[str] = "@cf/cloudflare/clef-flash"
 
 _TIMEOUT = httpx.Timeout(connect=5.0, read=20.0, write=5.0, pool=5.0)

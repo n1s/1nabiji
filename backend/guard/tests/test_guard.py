@@ -782,3 +782,22 @@ def test_usage_is_the_number_the_limits_use(env):
     used = env.guard_client.get(f"/guard/usage?mandate_id={mandate['mandate_id']}").json()
     assert used["orders_count"] == 1
     assert used["spent_gel"] == approved["canonical_total_gel"]
+
+
+def test_a_connection_is_closed_after_every_call(tmp_path):
+    """The monolith ran out of file descriptors after a day of traffic: every
+    query opened a SQLite connection and the `with` block only committed it.
+    1023 of 1024 descriptors were database handles, and every request that
+    touched a database answered 500 with 'unable to open database file'."""
+    import os
+
+    from guard.audit_log import GuardDatabase
+
+    db = GuardDatabase(tmp_path / "descriptors.db")
+    db.verify_audit_chain()
+    before = len(os.listdir("/proc/self/fd"))
+    for _ in range(60):
+        db.verify_audit_chain()
+        db.get_daily_usage("ap2_probe")
+    after = len(os.listdir("/proc/self/fd"))
+    assert after - before <= 2, f"leaked {after - before} descriptors over 60 calls"

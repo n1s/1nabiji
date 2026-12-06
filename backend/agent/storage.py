@@ -1,3 +1,4 @@
+from contextlib import closing
 from __future__ import annotations
 
 import json
@@ -40,7 +41,7 @@ class AgentHistoryDatabase:
         return conn
 
     def _init_schema(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -115,7 +116,7 @@ class AgentHistoryDatabase:
         delivery_address: str = "Tbilisi, Rustaveli Ave 12",
     ) -> None:
         now = _now_iso()
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT session_id FROM sessions WHERE session_id = ?",
                 (session_id,),
@@ -209,7 +210,7 @@ class AgentHistoryDatabase:
         safe_json = json.dumps(
             {k: v.model_dump() for k, v in safe_items}, ensure_ascii=False
         )
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 """
                 UPDATE sessions
@@ -256,7 +257,7 @@ class AgentHistoryDatabase:
             )
 
     def load_session_row(self, session_id: str) -> dict[str, Any] | None:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM sessions WHERE session_id = ?",
                 (session_id,),
@@ -267,7 +268,7 @@ class AgentHistoryDatabase:
         phone = (caller_phone or "").strip()
         if not phone:
             return None
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             row = conn.execute(
                 """
                 SELECT session_id FROM sessions
@@ -309,7 +310,7 @@ class AgentHistoryDatabase:
         )
         meta_json = json.dumps(metadata or {}, ensure_ascii=False)
 
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             self.ensure_session(session_id, channel=channel, language=language)
             row_idx = conn.execute(
                 "SELECT COALESCE(MAX(turn_index), 0) AS max_turn FROM conversation_messages WHERE session_id = ?",
@@ -383,7 +384,7 @@ class AgentHistoryDatabase:
     def get_session_history(
         self, session_id: str, *, limit: int = 200
     ) -> SessionHistoryResponse:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             s_row = conn.execute(
                 "SELECT * FROM sessions WHERE session_id = ?",
                 (session_id,),
@@ -491,7 +492,7 @@ class AgentHistoryDatabase:
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.extend([max(1, min(200, limit)), max(0, offset)])
 
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             rows = conn.execute(
                 f"""
                 SELECT s.*,
@@ -528,7 +529,7 @@ class AgentHistoryDatabase:
 
     def end_session(self, session_id: str) -> None:
         now = _now_iso()
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 "UPDATE sessions SET ended_at = ?, updated_at = ? WHERE session_id = ?",
                 (now, now, session_id),
