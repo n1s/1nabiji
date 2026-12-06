@@ -152,6 +152,10 @@ class ApprovalRequest(BaseModel):
 
     decision_id: str
     approve: bool
+    # `guard.proof.issue(...)` — a short-lived, HMAC-signed statement that a
+    # verification happened, bound to this request and amount. Above the
+    # auto-approve limit the guard refuses an approval without one.
+    approval_proof: str = ""
 
 
 class ApprovalResult(BaseModel):

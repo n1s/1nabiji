@@ -23,11 +23,11 @@ async def contract_evaluate_intent(intent: PaymentIntent) -> Decision:
 async def contract_approve_hitl(
     req: ApprovalRequest,
     decided_by: str = Query("family_member"),
-    biometric_verified: bool = Query(False),
 ) -> ApprovalResult:
-    return await orchestrator.decide_approval(
-        req, decided_by=decided_by, biometric_verified=biometric_verified
-    )
+    # The fingerprint is not a query parameter: above the mandate's auto-approve
+    # limit the guard wants a proof it can verify (`req.approval_proof`), so
+    # `?biometric_verified=true` can no longer approve someone else's purchase.
+    return await orchestrator.decide_approval(req, decided_by=decided_by)
 
 
 @contract_router.get("/audit", response_model=list[AuditEntry])

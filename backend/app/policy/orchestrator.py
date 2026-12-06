@@ -66,7 +66,9 @@ class PolicyHITLApproveRequest(BaseModel):
     approve: bool = True
     decided_by: str = "child_abroad_nika"
     note: str = ""
-    biometric_verified: bool = False
+    # Issued by whoever verified the assertion (`guard.proof.issue`); the guard
+    # checks it against this request and its amount before a payment token exists.
+    approval_proof: str = ""
     idempotency_key: str | None = None
     checkout_mode: Literal["recurring", "hosted_url"] = "recurring"
     sync_merchant_checkout: bool = True
@@ -224,8 +226,8 @@ class PolicyOrchestrator:
         self, hitl_id: str, req: PolicyHITLApproveRequest
     ) -> dict[str, Any]:
         note = req.note or ""
-        if req.biometric_verified and "biometric" not in note.lower():
-            note = (f"{note} [Telegram Biometry Verified]").strip()
+        if req.approval_proof and "biometric" not in note.lower():
+            note = (f"{note} [Biometry Verified]").strip()
 
         async with self._guard_client() as g_client:
             g_resp = await g_client.post(
@@ -234,8 +236,9 @@ class PolicyOrchestrator:
                     "approve": req.approve,
                     "decided_by": req.decided_by,
                     "note": note,
-                    # Guard refuses above-auto-limit approvals without this.
-                    "biometric_verified": req.biometric_verified,
+                    # Guard refuses above-auto-limit approvals without a proof
+                    # it can verify itself.
+                    "approval_proof": req.approval_proof,
                 },
             )
             if g_resp.status_code == 404:
@@ -270,7 +273,7 @@ class PolicyOrchestrator:
         return {
             "decision": "APPROVED",
             "reason": guard_data.get("reason"),
-            "biometric_verified": req.biometric_verified,
+            "biometric_verified": bool(req.approval_proof),
             "guard_response": guard_data,
             "payment": pay_data,
         }
@@ -280,14 +283,14 @@ class PolicyOrchestrator:
         req: ApprovalRequest,
         *,
         decided_by: str = "family_member",
-        biometric_verified: bool = False,
+        approval_proof: str = "",
     ) -> ApprovalResult:
         res = await self.approve_hitl_and_execute(
             req.decision_id,
             PolicyHITLApproveRequest(
                 approve=req.approve,
                 decided_by=decided_by,
-                biometric_verified=biometric_verified,
+                approval_proof=req.approval_proof or approval_proof,
             ),
         )
         pay = res.get("payment") or {}

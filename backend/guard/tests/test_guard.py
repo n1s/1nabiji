@@ -453,13 +453,84 @@ def test_hitl_over_40_gel_and_daily_limits(env):
     assert r_hitl2["decision"] == "HITL_REQUIRED"
     hitl_id2 = r_hitl2["hitl_request_id"]
 
+    # A caller who simply writes `"biometric_verified": true` gets nothing.
+    r_hitl2b = env.guard_client.post(
+        "/guard/authorize/payment",
+        json={
+            "mandate_id": mandate["mandate_id"],
+            "cart_id": cart_big["cart_id"],
+            "cart_hash": cart_big["cart_hash"],
+            "voice_intent": voice_big,
+        },
+    ).json()
+    assert r_hitl2b["decision"] == "HITL_REQUIRED"
+    r_claim = env.guard_client.post(
+        f"/guard/hitl/{r_hitl2b['hitl_request_id']}/decide",
+        json={
+            "approve": True,
+            "decided_by": "app:android:principal",
+            "note": "trust me",
+            "biometric_verified": True,
+        },
+    ).json()
+    assert r_claim["decision"] == "BLOCKED"
+    assert "biometric_required" in r_claim["blocked_rules"]
+    assert r_claim["payment_token"] is None
+
+    # A proof for another request, a forged one, and an expired one are refused.
+    from guard import proof as approval_proof
+
+    # A refusal is terminal for its HITL request, so each bad proof gets its own.
+    def fresh_hitl() -> str:
+        return env.guard_client.post(
+            "/guard/authorize/payment",
+            json={
+                "mandate_id": mandate["mandate_id"],
+                "cart_id": cart_big["cart_id"],
+                "cart_hash": cart_big["cart_hash"],
+                "voice_intent": voice_big,
+            },
+        ).json()["hitl_request_id"]
+
+    for bad in (
+        lambda h: approval_proof.issue("hitl_other_request", issuer="test"),
+        lambda h: approval_proof.issue(h, issuer="test") + "0",
+        lambda h: approval_proof.issue(h, issuer="test", now=0),
+        lambda h: "",
+    ):
+        hitl_bad = fresh_hitl()
+        r_bad = env.guard_client.post(
+            f"/guard/hitl/{hitl_bad}/decide",
+            json={
+                "approve": True,
+                "decided_by": "child_abroad_nika",
+                "approval_proof": bad(hitl_bad),
+            },
+        ).json()
+        assert r_bad["decision"] == "BLOCKED", r_bad
+        assert "biometric_required" in r_bad["blocked_rules"]
+        assert r_bad["payment_token"] is None
+
+    # Re-request the same purchase; this time approve with a real proof.
+    r_hitl4 = env.guard_client.post(
+        "/guard/authorize/payment",
+        json={
+            "mandate_id": mandate["mandate_id"],
+            "cart_id": cart_big["cart_id"],
+            "cart_hash": cart_big["cart_hash"],
+            "voice_intent": voice_big,
+        },
+    ).json()
+    assert r_hitl4["decision"] == "HITL_REQUIRED"
+    hitl_id4 = r_hitl4["hitl_request_id"]
+
     r_app = env.guard_client.post(
-        f"/guard/hitl/{hitl_id2}/decide",
+        f"/guard/hitl/{hitl_id4}/decide",
         json={
             "approve": True,
             "decided_by": "child_abroad_nika",
             "note": "Approved meat (fingerprint)",
-            "biometric_verified": True,
+            "approval_proof": approval_proof.issue(hitl_id4, issuer="telegram:test"),
         },
     ).json()
     assert r_app["decision"] == "APPROVED"

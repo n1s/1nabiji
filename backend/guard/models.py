@@ -193,10 +193,11 @@ class HITLDecisionRequest(BaseModel):
     approve: bool
     decided_by: str = "child_abroad_nika"
     note: str = ""
-    # Set only when a verified biometric assertion was checked server-side
-    # (Telegram BiometricManager via verify_telegram_init_data). Guard refuses
-    # to approve above the auto-limit without it.
-    biometric_verified: bool = False
+    # A proof that a verification happened: `guard.proof.issue`, signed with
+    # APPROVAL_PROOF_SECRET and bound to this hitl_id and its amount. Above the
+    # mandate's auto-approve limit the guard refuses without one — a bare
+    # `true` from the caller is not a fingerprint, because a caller can type it.
+    approval_proof: str = ""
 
 
 class VerifyPaymentTokenRequest(BaseModel):

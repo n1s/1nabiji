@@ -1,51 +1,73 @@
-"""Red-team: HITL approval above the auto-limit MUST require biometrics.
+"""Red-team: HITL approval above the auto-limit MUST prove the fingerprint.
 
-The product promise is "fingerprint for big purchases". If guard accepts a
-plain approve call, that promise is decorative — any caller with the URL (an
-agent, a curl, a compromised UI) could release money. This test locks the
-boundary at the guard layer, not the UI.
+The product promise is "fingerprint for big purchases". If the guard accepts a
+plain approve call — or a `biometric_verified: true` the caller typed itself —
+that promise is decorative: any caller with the URL (an agent, a curl, a
+compromised UI) could release money.
+
+This file locks the boundary at the *shape* of the boundary, so a future change
+cannot quietly go back to trusting the caller:
+
+* the decision request carries a proof, and has no boolean to set;
+* the firewall verifies that proof before it issues a payment token;
+* the orchestrator forwards the proof, and the contract endpoint has no query
+  parameter that would let someone declare their own verification.
 """
 
 from __future__ import annotations
 
-import pytest
+import inspect
 
 from guard.models import HITLDecisionRequest
 
 
-def test_hitl_decision_request_has_biometric_field() -> None:
+def test_the_decision_request_carries_a_proof_not_a_flag() -> None:
     req = HITLDecisionRequest(approve=True)
-    assert req.biometric_verified is False, "must default to NOT verified"
-    assert HITLDecisionRequest(approve=True, biometric_verified=True).biometric_verified
+    assert req.approval_proof == "", "must start with no proof"
+    assert "biometric_verified" not in HITLDecisionRequest.model_fields, (
+        "a boolean the caller sets is not evidence: the proof replaced it"
+    )
 
 
-def test_firewall_enforces_biometric_above_auto_limit() -> None:
-    """Static guard: the check must exist in the firewall, above the payment
-    token issue, and reference the mandate's auto limit."""
-    import inspect
-
+def test_firewall_verifies_the_proof_above_the_auto_limit() -> None:
     from guard.firewall import GuardFirewall
 
     src = inspect.getsource(GuardFirewall.decide_hitl)
-    assert "biometric_required_above_auto_limit" in src, (
-        "decide_hitl must block above-limit approvals without biometrics"
+    assert "approval_proof.verify(" in src, (
+        "decide_hitl must verify a proof it can check itself"
     )
+    assert "req.biometric_verified" not in src, (
+        "the caller's word must not decide a biometric gate"
+    )
+    assert "biometric_required_above_auto_limit" in src
     assert "per_order_auto_limit_gel" in src, (
         "the threshold must come from the mandate, not a constant"
     )
-    # The gate must run before a payment token is issued.
-    assert src.index("biometric_required_above_auto_limit") < src.index(
-        "_issue_payment_token"
-    ), "biometric check must precede token issuance"
+    assert src.index("approval_proof.verify(") < src.index("_issue_payment_token"), (
+        "the biometric check must precede token issuance"
+    )
 
 
-def test_orchestrator_forwards_biometric_flag() -> None:
-    import inspect
-
+def test_orchestrator_forwards_the_proof() -> None:
     from app.policy.orchestrator import PolicyOrchestrator
 
     src = inspect.getsource(PolicyOrchestrator.approve_hitl_and_execute)
-    assert '"biometric_verified": req.biometric_verified' in src, (
-        "the orchestrator must pass the verified flag through to guard; "
-        "dropping it silently disables the gate"
+    assert '"approval_proof": req.approval_proof' in src, (
+        "the orchestrator must pass the proof through to guard; dropping it "
+        "silently disables the gate"
+    )
+    assert '"biometric_verified": req.biometric_verified' not in src
+
+
+def test_the_contract_endpoint_has_no_self_declared_verification() -> None:
+    from app.policy import router
+
+    params = inspect.signature(router.contract_approve_hitl).parameters
+    assert "biometric_verified" not in params, (
+        "a query parameter let any caller approve its own big purchase"
+    )
+    from app_contracts.schemas import ApprovalRequest
+
+    assert "approval_proof" in ApprovalRequest.model_fields, (
+        "the proof must travel in the body, where the guard can check it"
     )

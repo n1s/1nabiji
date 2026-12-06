@@ -20,6 +20,7 @@ from guard.crypto import (
 from guard.fx_feed import NBGFeedService
 from guard.llm_guard import GuardLLMInspector
 from guard.merchant_client import MerchantVerificationClient
+from guard import proof as approval_proof
 from guard.models import (
     UpdateMandateRequest,
     AP2Mandate,
@@ -622,13 +623,20 @@ class GuardFirewall:
             )
 
         # --- Biometric gate (security boundary, not a UI concern) -----------
-        # Anything above the mandate's auto-approve limit must carry a
-        # server-verified biometric assertion. Without this check the HITL
-        # endpoint could be approved by any caller holding the URL, which would
-        # make the whole "fingerprint for big purchases" story decorative.
-        if canonical_total_gel > mandate.per_order_auto_limit_gel and not req.biometric_verified:
+        # Anything above the mandate's auto-approve limit must carry a proof the
+        # guard can check for itself: a short-lived, HMAC-signed statement bound
+        # to this request and amount, issued by whoever verified the assertion.
+        # Trusting a `biometric_verified` flag here meant any caller holding the
+        # family password could approve its own big purchase, which made the
+        # whole "fingerprint for big purchases" story decorative.
+        bio_ok, bio_why = (True, None)
+        if canonical_total_gel > mandate.per_order_auto_limit_gel:
+            bio_ok, bio_why = approval_proof.verify(
+                req.approval_proof, hitl_id=hitl_id, amount_gel=canonical_total_gel
+            )
+        if not bio_ok:
             self.db.update_hitl_decision(
-                hitl_id, "BLOCKED_BIOMETRIC", req.decided_by, "Biometric required", None
+                hitl_id, "BLOCKED_BIOMETRIC", req.decided_by, f"Biometric required: {bio_why}", None
             )
             aud = self.db.append_audit(
                 actor=req.decided_by,
@@ -636,7 +644,7 @@ class GuardFirewall:
                 decision="BLOCKED",
                 details={
                     "hitl_id": hitl_id,
-                    "reason": "biometric_required_above_auto_limit",
+                    "reason": f"biometric_required_above_auto_limit:{bio_why}",
                     "canonical_total_gel": canonical_total_gel,
                     "auto_limit_gel": mandate.per_order_auto_limit_gel,
                 },

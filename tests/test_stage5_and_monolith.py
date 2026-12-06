@@ -1,4 +1,5 @@
 from __future__ import annotations
+from guard import proof as approval_proof
 
 import ast
 import base64
@@ -540,7 +541,12 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
 
     appr = monolith_client.post(
         f"/policy/hitl/{hitl_id}/approve-and-execute",
-        json={"approve": True, "decided_by": "child_abroad_nika", "biometric_verified": True},
+        json={
+            "approve": True,
+            "decided_by": "child_abroad_nika",
+            # A proof the guard can verify, not a claim it has to believe.
+            "approval_proof": approval_proof.issue(hitl_id, issuer="test:family"),
+        },
     )
     assert appr.status_code == 200
     appr_d = appr.json()

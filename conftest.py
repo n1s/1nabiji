@@ -39,4 +39,7 @@ def _disable_access_guard(monkeypatch):
     for _var in ("BASIC_AUTH_USER", "FRONT_PASS", "BASIC_AUTH_PASS"):
         monkeypatch.delenv(_var, raising=False)
     monkeypatch.setenv("ACCESS_GUARD", "off")
+    # The HITL biometric gate verifies a proof signed with this; a test secret
+    # keeps the gate exercisable without an operator .env.
+    monkeypatch.setenv("APPROVAL_PROOF_SECRET", "test-approval-proof-secret-0123456789")
     yield

@@ -158,6 +158,20 @@ async def handle_biometric_verify(
     # Bridge Telegram Biometry directly to Policy Orchestrator when hitlId is present
     if payload.hitlId:
         from app.policy.orchestrator import PolicyHITLApproveRequest, orchestrator
+        from guard import proof as approval_proof
+
+        # A proof exists only when this request carried an initData signature the
+        # server checked: that is what a fingerprint looks like from here. No
+        # signature, no proof, and the guard refuses anything above the limit —
+        # a body that merely says "verified": true is worth nothing.
+        proof = ""
+        if payload.verified and validated is not None:
+            try:
+                proof = approval_proof.issue(
+                    payload.hitlId, issuer=f"telegram:{user_id or 'family'}"
+                )
+            except RuntimeError as exc:  # secret not configured
+                logger.warning("cannot mint an approval proof: %s", exc)
 
         res = await orchestrator.approve_hitl_and_execute(
             payload.hitlId,
@@ -165,7 +179,7 @@ async def handle_biometric_verify(
                 approve=payload.verified,
                 decided_by=f"telegram:{user_id or 'family'}",
                 note=f"Telegram {payload.biometricType} check",
-                biometric_verified=payload.verified,
+                approval_proof=proof,
             ),
         )
         policy_decision = res.get("decision")
