@@ -4,6 +4,7 @@ import ast
 import hashlib
 import hmac
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -45,9 +46,11 @@ from payment.storage import PaymentDatabase
 from payment.tbc_client import TBCSandboxClient
 
 
-def _build_signed_init_data(bot_token: str, user_id: int = 998877) -> str:
+def _build_signed_init_data(
+    bot_token: str, user_id: int = 998877, auth_date: int | None = None
+) -> str:
     params = {
-        "auth_date": "1733400000",
+        "auth_date": str(int(time.time()) if auth_date is None else auth_date),
         "query_id": "AAHdF6IQAAAAAN0XohDhrOrc",
         "user": json.dumps({"id": user_id, "first_name": "Nika"}, separators=(",", ":")),
     }

@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl
@@ -76,8 +77,28 @@ def find_cloudflared() -> str | None:
     return shutil.which("cloudflared")
 
 
-def verify_telegram_init_data(init_data: str, bot_token: str) -> dict[str, Any] | None:
-    """Validate Telegram Mini App initData via HMAC-SHA256."""
+#: How long a Mini App session may be used after Telegram signed it.
+MAX_INIT_DATA_AGE_SEC = 600
+
+
+def _max_init_data_age() -> int:
+    try:
+        return int(os.getenv("TELEGRAM_INITDATA_MAX_AGE_SEC", "") or MAX_INIT_DATA_AGE_SEC)
+    except ValueError:
+        return MAX_INIT_DATA_AGE_SEC
+
+
+def verify_telegram_init_data(
+    init_data: str, bot_token: str, *, max_age_sec: int | None = None
+) -> dict[str, Any] | None:
+    """Validate Telegram Mini App initData via HMAC-SHA256, and that it is fresh.
+
+    The signature proves Telegram made the statement; `auth_date` says when. A
+    captured initData replayed hours later would otherwise approve somebody
+    else's purchase — the webhook that reports a fingerprint is reachable
+    without the family password, by design, so freshness is the only thing
+    standing between a leaked credential and a released payment.
+    """
     if not init_data or not bot_token:
         return None
 
@@ -104,6 +125,15 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> dict[str, Any] 
             parsed["user"] = json.loads(parsed["user"])
         except json.JSONDecodeError:
             return None
+
+    try:
+        auth_date = int(parsed.get("auth_date") or 0)
+    except (TypeError, ValueError):
+        return None
+    now = int(time.time())
+    age_limit = _max_init_data_age() if max_age_sec is None else max_age_sec
+    if auth_date == 0 or now - auth_date > age_limit or auth_date - now > 60:
+        return None
 
     return parsed
 

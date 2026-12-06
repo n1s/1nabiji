@@ -71,3 +71,37 @@ def test_the_contract_endpoint_has_no_self_declared_verification() -> None:
     assert "approval_proof" in ApprovalRequest.model_fields, (
         "the proof must travel in the body, where the guard can check it"
     )
+
+
+def test_a_replayed_mini_app_session_cannot_approve(monkeypatch) -> None:
+    """The fingerprint is reported through a webhook anyone can reach, so the
+    statement it carries must be fresh: a captured initData from an hour ago
+    must buy nothing."""
+    import hashlib
+    import hmac
+    import json
+    import time as _time
+    from urllib.parse import urlencode
+
+    from app.channels.telegram.bot import verify_telegram_init_data
+
+    token = "123456:REPLAY_TEST_TOKEN"
+
+    def signed(auth_date: int) -> str:
+        params = {
+            "auth_date": str(auth_date),
+            "user": json.dumps({"id": 4242}, separators=(",", ":")),
+        }
+        check = "\n".join(f"{k}={v}" for k, v in sorted(params.items()))
+        secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+        params["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        return urlencode(params)
+
+    now = int(_time.time())
+    assert verify_telegram_init_data(signed(now - 30), token)["user"]["id"] == 4242
+    assert verify_telegram_init_data(signed(now - 3600), token) is None, (
+        "an hour-old initData was accepted: replay reopens the hole the proof closed"
+    )
+    assert verify_telegram_init_data(signed(now + 600), token) is None, (
+        "a future-dated initData was accepted"
+    )
