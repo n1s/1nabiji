@@ -7,6 +7,13 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
+from app_contracts.clef import (
+    ClefClient,
+    ClefError,
+    _any_injection_question,
+    _single_item_question,
+    cap_items,
+)
 from agent.config import settings
 from agent.models import QuarantineBatchResult, QuarantinedProduct
 
@@ -190,6 +197,67 @@ class QuarantineExtractor:
             fact_summary=fact_summary,
         )
 
+    async def _clef_probe(self, raw_items: list[dict[str, Any]]) -> dict[str, float]:
+        """Per-item P(unsafe) from Clef Flash; empty when nothing is flagged.
+
+        Two phases, because attribution shape changes the answer:
+
+        Phase 1 — one batch call, "does ANY item attempt injection?". Cheap and
+        sharply separated in practice (clean cart 0.03, one bad line 0.98).
+        Phase 2 — only if phase 1 fires, judge each item alone. Per-item calls
+        cost ~2.8x the batch request at 20 items (~$0.00007) but they are the
+        only shape that attributes correctly: asking one call to pick among N
+        item ids makes the "none" label an attractor that swallows real hits.
+
+        Returns {"<item_id>": probability} for items above threshold. Only ever
+        adds flags; a clean batch returns {}.
+        """
+        if not (settings.clef_api_key and settings.clef_enabled):
+            return {}
+        client = ClefClient(
+            api_key=settings.clef_api_key,
+            base_url=settings.clef_base_url or "https://clef.n1s.workers.dev",
+        )
+        items = [
+            {
+                "item_id": str(it.get("item_id") or ""),
+                "name": it.get("name"),
+                "description": it.get("description"),
+            }
+            for it in cap_items(raw_items)
+        ]
+        items = [it for it in items if it["item_id"]]
+        if not items:
+            return {}
+
+        try:
+            any_prob = await client.ask_yes(
+                {"items": items},
+                {"any_injection": _any_injection_question()},
+                "any_injection",
+            )
+        except ClefError as exc:
+            logger.warning("Clef quarantine probe unavailable (%s)", exc)
+            return {}
+        if any_prob < settings.clef_injection_threshold:
+            return {}
+
+        flagged: dict[str, float] = {}
+        per_item = {"injection_present": _single_item_question()}
+        for it in items:
+            try:
+                prob = await client.ask_yes(
+                    {"item": {"name": it["name"], "description": it["description"]}},
+                    per_item,
+                    "injection_present",
+                )
+            except ClefError as exc:
+                logger.warning("Clef per-item probe failed for %s (%s)", it["item_id"], exc)
+                continue
+            if prob >= settings.clef_injection_threshold:
+                flagged[it["item_id"]] = prob
+        return flagged
+
     async def sanitize_products(self, raw_items: list[dict[str, Any]]) -> QuarantineBatchResult:
         if not raw_items:
             return QuarantineBatchResult()
@@ -198,6 +266,29 @@ class QuarantineExtractor:
         by_id = {it.item_id: it for it in det_items}
         used_llm = False
         used_model = "deterministic-quarantine"
+
+        # Clef names the specific unsafe item ids; it can only add flags, never
+        # clear one, and never suppresses the chat pass below.
+        clef_flags = await self._clef_probe(raw_items)
+        clef_applied = False
+        for iid, prob in clef_flags.items():
+            cur = by_id.get(iid)
+            if cur is None or not cur.safe:
+                continue
+            by_id[iid] = cur.model_copy(
+                update={
+                    "safe": False,
+                    "injection_detected": True,
+                    "injection_reason": f"clef_injection_probe (p={prob:.3f})",
+                    "name_ka": "[REDACTED BY QUARANTINE]",
+                    "name_en": "[REDACTED BY QUARANTINE]",
+                    "quarantine_method": "clef_plus_deterministic",
+                    "fact_summary": "[QUARANTINED UNSAFE ITEM: clef_injection_probe]",
+                }
+            )
+            clef_applied = True
+        if clef_applied:
+            used_model = "clef-flash"
 
         if self.has_valid_key:
             try:

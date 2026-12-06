@@ -113,6 +113,20 @@ class AgentSettings(BaseModel):
     vision_model: str = _resolved["vision_model"]
     stt_model: str = _resolved["stt_model"]
     llm_timeout_sec: float = float(os.getenv("AGENT_LLM_TIMEOUT_SEC", "15.0"))
+
+    # Clef Flash decision provider (optional): a typed yes/no pre-filter for the
+    # quarantine node. The chat model still runs — it produces the `fact_summary`
+    # free text the planner reads, which a decision model cannot emit.
+    clef_api_key: str = os.getenv("CLEF_API_KEY", "").strip()
+    clef_base_url: str = os.getenv("CLEF_BASE_URL", "").strip()
+    clef_enabled: bool = os.getenv("AGENT_CLEF_ENABLED", "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "",
+    )
+    # Mirrors the guard's threshold so both layers agree on what counts as a hit.
+    clef_injection_threshold: float = float(os.getenv("CLEF_INJECTION_THRESHOLD", "0.5"))
     db_path: Path = Path(
         os.getenv("AGENT_DB_PATH", str(AGENT_DIR / "agent_history.db"))
     )

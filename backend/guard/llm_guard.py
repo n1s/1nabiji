@@ -8,6 +8,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
+from app_contracts.clef import ClefClient, ClefError, build_injection_questions, cap_items
 from guard.config import settings
 from guard.models import GuardLLMInspectRequest, GuardLLMVerdict
 
@@ -111,6 +112,10 @@ class GuardLLMInspector:
         self.api_key = (api_key if api_key is not None else settings.openai_api_key).strip()
         self.base_url = (base_url if base_url is not None else settings.openai_base_url).strip()
         self.model = (model if model is not None else settings.guard_llm_model).strip() or "gpt-4o-mini"
+        self.clef = ClefClient(
+            api_key=settings.clef_api_key,
+            base_url=settings.clef_base_url or "https://clef.n1s.workers.dev",
+        )
 
     def configure(
         self,
@@ -232,9 +237,58 @@ class GuardLLMInspector:
                 )
             raise
 
+    async def _clef_injection_probe(self, req: GuardLLMInspectRequest) -> float | None:
+        """P(injection) from Clef Flash, or None when unavailable.
+
+        One request for the whole cart: the question text dominates input tokens,
+        so sharding per item would cost strictly more for the same answer.
+        """
+        if not (settings.clef_enabled and self.clef.has_valid_key):
+            return None
+        try:
+            return await self.clef.ask_yes(
+                {
+                    "items": [
+                        {
+                            "item_id": it.get("item_id"),
+                            "name": it.get("name"),
+                            "description": it.get("description"),
+                        }
+                        for it in cap_items(req.items)
+                    ],
+                    "transcript": req.transcript,
+                    "buyer_note": req.buyer_note,
+                    "refund_reason": req.refund_reason,
+                },
+                build_injection_questions(),
+                "injection_present",
+            )
+        except ClefError as exc:
+            logger.warning("Clef guard probe unavailable (%s); using deterministic floor", exc)
+            return None
+
     async def inspect(self, req: GuardLLMInspectRequest) -> GuardLLMVerdict:
-        """Inspect request with OpenAI-compatible LLM + hard deterministic floor."""
+        """Inspect request with Clef Flash + OpenAI-compatible LLM + hard deterministic floor."""
         det_verdict = self._deterministic_scan(req)
+
+        # Clef can only ADD a flag. A deterministic catch stands regardless, and
+        # a low Clef probability never suppresses anything but Clef's own flag.
+        clef_prob = await self._clef_injection_probe(req)
+        clef_flagged = clef_prob is not None and clef_prob >= settings.clef_injection_threshold
+        if clef_flagged and not det_verdict.safe:
+            pass  # already blocked; reason text stays the deterministic one
+        elif clef_flagged:
+            det_verdict = det_verdict.model_copy(
+                update={
+                    "safe": False,
+                    "risk_score": max(det_verdict.risk_score, round(float(clef_prob or 0.0), 3)),
+                    "attack_types": sorted({*det_verdict.attack_types, "clef_injection_probe"}),
+                    "reason": (
+                        f"{det_verdict.reason} + Clef Flash flagged injection "
+                        f"(p={clef_prob:.3f} >= {settings.clef_injection_threshold})"
+                    ),
+                }
+            )
 
         if not self.has_valid_key:
             return det_verdict
