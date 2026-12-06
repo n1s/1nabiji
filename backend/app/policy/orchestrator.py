@@ -295,6 +295,7 @@ class PolicyOrchestrator:
                 approve=req.approve,
                 decided_by=decided_by,
                 approval_proof=req.approval_proof or approval_proof,
+                device_assertion=req.device_assertion,
             ),
         )
         pay = res.get("payment") or {}

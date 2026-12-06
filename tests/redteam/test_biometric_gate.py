@@ -111,3 +111,17 @@ def test_a_replayed_mini_app_session_cannot_approve(monkeypatch) -> None:
     assert verify_telegram_init_data(signed(now + 600), token) is None, (
         "a future-dated initData was accepted"
     )
+
+
+def test_the_app_path_forwards_the_phone_signature() -> None:
+    """`/api/policy/approve` is how a phone's approval becomes a payment. If it
+    dropped the assertion on the way to the guard, the approval would be
+    refused — which is the safe failure — but the app would look broken."""
+    import inspect
+
+    from app.policy.orchestrator import PolicyOrchestrator
+
+    src = inspect.getsource(PolicyOrchestrator.decide_approval)
+    assert "device_assertion=req.device_assertion" in src, (
+        "the orchestrator must carry the phone's signature to the guard"
+    )
