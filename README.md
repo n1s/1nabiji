@@ -79,6 +79,21 @@ tests/              # unit + red-team + stage suites
 scripts/deploy.sh   # the only deploy path (ships origin/master)
 ```
 
+### The two Android clients live elsewhere
+
+Neither client is in this repository; each is a whole Native Shell project with
+its own history, tags and release folder:
+
+| Repository | Package | For |
+|---|---|---|
+| [`n1s/1nabiji-nsh`](https://github.com/n1s/1nabiji-nsh) | `ge.nabiji.client` | the daughter's control surface: limits, blocked categories, shops, history, biometric approval |
+| `1nabiji-babu` (local, not yet published) | `ge.nabiji.babu` | her mother's one-button voice app: press, speak Georgian, hear the answer |
+
+They talk to this backend only through HTTP (`/guard/*`, `/payment/*`,
+`/wolt/venues`, `/solana/*`) and hold no business rules: the guard decides, the
+app shows the Georgian reason it gave. A client never sees a card number — the
+card record is a mask and an expiry.
+
 ## 4. Mandates and human control
 
 The family member creates a signed, AP2-style mandate, for example:
