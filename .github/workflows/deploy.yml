@@ -1,4 +1,4 @@
-# Deploy on every push to master: tests on the runner, deploy from a1 itself.
+# Deploy on push to master: tests on the runner, deploy from a1 itself.
 #
 # a1 (dev.heybatumi.com) exposes public sshd on port 1337, so CI can SSH-push:
 #   1. `test` — full pytest suite on a GitHub runner
@@ -7,10 +7,28 @@
 # A systemd timer on a1 (1nabiji-pull-deploy.timer) also runs pull_deploy.sh
 # every minute as a fallback, so a missed webhook still converges.
 #
+# **Batching.** Pushing five commits in a minute must not cost five full runs.
+# A burst used to do exactly that — one window had twelve runs in seventy-five
+# minutes, two of them 34 seconds apart, each paying for `uv sync`, the whole
+# suite and a deploy. Two mechanisms now collapse a burst:
+#
+#   * `test` cancels superseded runs (`cancel-in-progress: true`). The older
+#     commit is already obsolete, so cancelling it wastes nothing and saves a
+#     runner-minute per push.
+#   * `deploy` never cancels (`cancel-in-progress: false`) because it rsyncs
+#     with `--delete` and restarts the service; killing it mid-flight is how you
+#     get a half-synced tree. It serialises instead, and the 1-minute timer on
+#     a1 converges the rest.
+#
+# So a burst of N pushes costs one completed test run and one deploy, not N.
+#
 # Required repo secrets:
 #   DEPLOY_SSH_KEY    private key whose public half is in a1:~/.ssh/authorized_keys
 # (host/user/port are constants: 100.99.72.13 is a1's Tailscale IP, but the
 # public path is 129.159.10.237:1337 — same host as dev.heybatumi.com).
+#
+# Required repo variables (pinned into the server .env, which is gitignored):
+#   WOLT_OFFLINE, VOICE_STT_PROVIDER
 
 name: Deploy (master)
 
@@ -18,14 +36,14 @@ on:
   push:
     branches: [master]
 
-concurrency:
-  group: deploy-master
-  cancel-in-progress: false
-
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # A newer push makes this run obsolete; stop paying for it.
+    concurrency:
+      group: test-master
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
@@ -43,6 +61,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    # Never cancel a deploy: rsync --delete plus a service restart must finish.
+    concurrency:
+      group: deploy-master
+      cancel-in-progress: false
     env:
       # Cache-only mode: the merchant serves backend/merchant/cache.json and never
       # calls live Wolt. Declared here because the server .env is gitignored and
