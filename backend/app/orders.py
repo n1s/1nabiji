@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 import json
+import re
 import sqlite3
 
 from fastapi import APIRouter, Query
@@ -23,6 +24,15 @@ from merchant import main as merchant_main
 from payment import main as payment_main
 
 router = APIRouter(prefix="/api", tags=["orders"])
+
+#: A catalogue name sometimes arrives with its barcode in front and invisible
+#: characters behind it: fine for matching, ugly in a list of groceries.
+_BARCODE_PREFIX = re.compile(r"^[\d\s/]+")
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u2028-\u202f\ufeff]+")
+
+
+def _clean_name(name: str) -> str:
+    return _INVISIBLE.sub("", _BARCODE_PREFIX.sub("", name or "")).strip()
 
 
 def _recorded_lines(cart_id: str) -> list[dict[str, Any]]:
@@ -56,8 +66,8 @@ def _recorded_lines(cart_id: str) -> list[dict[str, Any]]:
     return [
         {
             "item_id": line.get("item_id"),
-            "name_ka": line.get("name_ka") or line.get("name_en"),
-            "name_en": line.get("name_en") or line.get("name_ka"),
+            "name_ka": _clean_name(line.get("name_ka") or line.get("name_en") or ""),
+            "name_en": _clean_name(line.get("name_en") or line.get("name_ka") or ""),
             "category": line.get("category"),
             "quantity": line.get("quantity") or 1,
             "unit_price_gel": line.get("unit_price_gel"),
@@ -82,8 +92,8 @@ def _lines_for(cart_id: str | None) -> tuple[list[dict[str, Any]], str]:
     lines = [
         {
             "item_id": ln.item_id,
-            "name_ka": ln.name.ka or ln.name.en,
-            "name_en": ln.name.en or ln.name.ka,
+            "name_ka": _clean_name(ln.name.ka or ln.name.en),
+            "name_en": _clean_name(ln.name.en or ln.name.ka),
             "category": ln.category,
             "quantity": ln.quantity,
             "unit_price_gel": ln.unit_price_gel,
