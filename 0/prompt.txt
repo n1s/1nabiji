@@ -1,0 +1,17 @@
+ther was some commits submitted by someone else not us how does it fit  our lastest working ?
+
+---
+
+it was my username 
+├─────────┼───────────────────────────────────────────────────────────────────────────────┤
+ │ cb6ee82 │ the family's day is the guard's number — GET /guard/usage, the app reads it   │
+ │         │ instead of summing payments                                                   │
+ ├─────────┼───────────────────────────────────────────────────────────────────────────────┤
+ │ 5c2cbb4 │ close every database connection — the fd leak that took the whole API down    │
+ │         │ (1023/1024), plus a regression test                                           │
+ └─────────┴──────────────────────────────────────────────────────────────────────────────
+one of those not our work
+
+---
+
+fix master  prod back to pure Groq (what you asked earlier) push to prod
