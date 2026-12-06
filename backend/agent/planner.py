@@ -307,8 +307,18 @@ class ShoppingPlannerAgent:
         return AsyncOpenAI(**kw)
 
     def _hydrate_session_from_db(self, session_id: str) -> AgentSessionState | None:
+        # A stalled purchase session is abandoned before its state is rebuilt, so a
+        # cart built minutes ago at stale prices can never be confirmed.
+        try:
+            self.db.expire_stale_session(session_id, settings.session_timeout_min)
+        except Exception as exc:  # expiry must never break a live turn
+            logger.warning("Session expiry skipped for %s (%s)", session_id, exc)
         row = self.db.load_session_row(session_id)
         if not row:
+            return None
+        if row.get("ended_at"):
+            # Expired or explicitly ended: begin this session id from a clean state
+            # rather than resuming a dead cart. History rows stay for the audit trail.
             return None
         try:
             raw_specs = json.loads(row.get("active_specs_json") or "[]")
@@ -361,7 +371,24 @@ class ShoppingPlannerAgent:
             existing_id = self.db.find_latest_session_by_phone(req.caller_phone)
             resolved_session_id = existing_id or f"phone_{uuid.uuid4().hex[:10]}"
         st = self.sessions.get(resolved_session_id)
-        if not st:
+        if st is not None:
+            # The in-memory copy is the hot path, so expiry has to be checked here
+            # too: hydrating from the DB alone would let a warm process keep a
+            # stalled cart alive indefinitely.
+            try:
+                if self.db.expire_stale_session(
+                    resolved_session_id, settings.session_timeout_min
+                ):
+                    logger.info(
+                        "Session %s expired after %s min idle; pending cart dropped",
+                        resolved_session_id,
+                        settings.session_timeout_min,
+                    )
+                    self.sessions.pop(resolved_session_id, None)
+                    st = None
+            except Exception as exc:  # never break a live turn on expiry trouble
+                logger.warning("Session expiry check failed for %s (%s)", resolved_session_id, exc)
+        if st is None:
             st = self._hydrate_session_from_db(resolved_session_id) or AgentSessionState(
                 session_id=resolved_session_id
             )
@@ -594,8 +621,12 @@ class ShoppingPlannerAgent:
             ka = f"🟡 {basket.total_gel:.2f} ₾ > ლიმიტი. გაეგზავნა ოჯახს (/approve)."
             en = f"🟡 {basket.total_gel:.2f} GEL exceeds limit. Sent to family (/approve)."
         else:
-            ka = f"🛡️ დაბლოკილია (Guard): {reason}"
-            en = f"🛡️ Blocked by Guard: {reason}"
+            spoken = ShoppingPlannerAgent._spoken_block_reason(reason)
+            if spoken is not None:
+                ka, en = f"🛡️ {spoken[0]}", f"🛡️ {spoken[1]}"
+            else:
+                ka = f"🛡️ დაბლოკილია (Guard): {reason}"
+                en = f"🛡️ Blocked by Guard: {reason}"
 
         meta = {
             "decision": decision,
@@ -638,7 +669,56 @@ class ShoppingPlannerAgent:
             return f"✅ Заказ подтверждён ({basket.total_gel:.2f} ₾)."
         if decision == "HITL_REQUIRED":
             return f"🟡 {basket.total_gel:.2f} ₾ > лимита. Отправлено семье (/approve)."
-        return f"🛡️ Заблокировано (Guard): {reason}"
+        spoken_ru = ShoppingPlannerAgent._spoken_block_reason(reason)
+        return f"🛡️ {spoken_ru[2]}" if spoken_ru else f"🛡️ Заблокировано (Guard): {reason}"
+
+    # Machine reasons read aloud by TTS would say "max_orders_per_day_exceeded
+    # colon two slash two". Each blocked reason gets a spoken form, and the ones
+    # a shopper can act on offer a way forward instead of dead-ending.
+    _BLOCK_REASON_SPOKEN: dict[str, tuple[str, str, str]] = {
+        "max_orders_per_day_exceeded": (
+            "დღეს შეკვეთების ლიმიტი ამოიწურა. ხვალ შევძლებთ. გავაუქმო კალათა?",
+            "The order limit for today is reached. We can try again tomorrow. "
+            "Should I cancel the basket?",
+            "Лимит заказов на сегодня исчерпан. Попробуем завтра. Отменить корзину?",
+        ),
+        "daily_limit_exceeded": (
+            "დღის თანხის ლიმიტი ამოიწურა. გავაუქმო კალათა?",
+            "The daily spending limit is reached. Should I cancel the basket?",
+            "Дневной лимит суммы исчерпан. Отменить корзину?",
+        ),
+        "merchant_not_allowed": (
+            "ეს მაღაზია ნებადართული არ არის. სხვა მაღაზია ვცადოთ?",
+            "That shop is not allowed. Shall we try another shop?",
+            "Этот магазин не разрешён. Попробуем другой?",
+        ),
+        "blocked_category": (
+            "ეს კატეგორია დაბლოკილია. გავაუქმო კალათა?",
+            "That category is blocked. Should I cancel the basket?",
+            "Эта категория заблокирована. Отменить корзину?",
+        ),
+        "category_not_allowed": (
+            "ეს კატეგორია ნებადართული არ არის. გავაუქმო კალათა?",
+            "That category is not allowed. Should I cancel the basket?",
+            "Эта категория не разрешена. Отменить корзину?",
+        ),
+    }
+
+    @classmethod
+    def _spoken_block_reason(cls, reason: str) -> tuple[str, str, str] | None:
+        """Map a machine block reason to (ka, en, ru) a person can hear.
+
+        The reason arrives in more than one shape — bare (`rule:detail`), or
+        already wrapped by the Guard as `Blocked by Guard: rule:detail`, or a
+        comma-joined list of those. Scan every `:`-separated segment for a known
+        rule rather than trusting the first token to be the rule name.
+        """
+        for segment in str(reason or "").replace(",", ":").split(":"):
+            rule = segment.strip()
+            spoken = cls._BLOCK_REASON_SPOKEN.get(rule)
+            if spoken is not None:
+                return spoken
+        return None
 
     _MODIFIER_CHECK_KEYWORDS: dict[str, tuple[str, ...]] = {
         "black": ("black", "rye", "dark", "borodinsky", "borodino", "შავი", "ჭვავის", "черн", "ржан", "бород"),

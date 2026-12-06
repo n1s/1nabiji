@@ -535,3 +535,49 @@ class AgentHistoryDatabase:
                 "UPDATE sessions SET ended_at = ?, updated_at = ? WHERE session_id = ?",
                 (now, now, session_id),
             )
+
+    def expire_stale_session(
+        self, session_id: str, timeout_min: float
+    ) -> bool:
+        """Abandon a purchase session that stalled past `timeout_min`.
+
+        A session that started and was never completed keeps a pending basket
+        alive indefinitely, so a shopper could confirm a cart built hours ago, at
+        prices that have since moved. Expiry clears the pending basket and the
+        requested specs and marks the session ended, so the next turn starts
+        clean instead of resurrecting a stale cart.
+
+        Returns True when this call expired the session. Never touches a session
+        that is already ended or that is still inside its window.
+        """
+        if timeout_min <= 0:
+            return False
+        row = self.load_session_row(session_id)
+        if not row or row.get("ended_at"):
+            return False
+        last = row.get("updated_at") or row.get("started_at")
+        if not last:
+            return False
+        try:
+            last_dt = datetime.fromisoformat(str(last))
+        except ValueError:
+            return False
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+        idle_min = (datetime.now(timezone.utc) - last_dt).total_seconds() / 60.0
+        if idle_min < timeout_min:
+            return False
+
+        now = _now_iso()
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                UPDATE sessions
+                   SET ended_at = ?, updated_at = ?,
+                       pending_basket_json = NULL,
+                       active_specs_json = '[]'
+                 WHERE session_id = ? AND ended_at IS NULL
+                """,
+                (now, now, session_id),
+            )
+        return True

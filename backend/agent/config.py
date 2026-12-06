@@ -113,6 +113,10 @@ class AgentSettings(BaseModel):
     vision_model: str = _resolved["vision_model"]
     stt_model: str = _resolved["stt_model"]
     llm_timeout_sec: float = float(os.getenv("AGENT_LLM_TIMEOUT_SEC", "15.0"))
+    # A purchase session that starts and is never completed is abandoned after
+    # this many minutes: its pending basket is dropped so a stale cart cannot be
+    # confirmed hours later. Measured from the session's last activity.
+    session_timeout_min: float = float(os.getenv("AGENT_SESSION_TIMEOUT_MIN", "3"))
     db_path: Path = Path(
         os.getenv("AGENT_DB_PATH", str(AGENT_DIR / "agent_history.db"))
     )
