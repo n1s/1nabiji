@@ -43,6 +43,12 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    env:
+      # Cache-only mode: the merchant serves backend/merchant/cache.json and never
+      # calls live Wolt. Declared here because the server .env is gitignored and
+      # excluded from the rsync, so a workflow variable is the only way to carry
+      # it. Unset means live Wolt, which is the safe default for a real pilot.
+      WOLT_OFFLINE: ${{ vars.WOLT_OFFLINE }}
     steps:
       - name: Deploy on a1
         uses: appleboy/ssh-action@v1.2.0
@@ -52,6 +58,15 @@ jobs:
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: 1337
           script_stop: true
+          envs: WOLT_OFFLINE
           script: |
+            if [ -n "${WOLT_OFFLINE:-}" ]; then
+              grep -q '^WOLT_OFFLINE=' ~/1nabiji/.env \
+                && sed -i "s/^WOLT_OFFLINE=.*/WOLT_OFFLINE=$WOLT_OFFLINE/" ~/1nabiji/.env \
+                || echo "WOLT_OFFLINE=$WOLT_OFFLINE" >> ~/1nabiji/.env
+              echo "==> WOLT_OFFLINE=$WOLT_OFFLINE pinned from repo variable"
+            else
+              echo "==> WOLT_OFFLINE not set in repo variables; server .env left as-is"
+            fi
             rm -f ~/1nabiji/.deploy-state/master.sha
             bash ~/1nabiji/scripts/pull_deploy.sh
