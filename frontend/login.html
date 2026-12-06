@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1nabiji — Sign in</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --surface: #ffffff; --border: #e4e1d8; --border-strong: #d2cec2;
+    --ink: #1a1917; --muted: #6b685f; --brand: #1c6b47; --brand-hover: #155638;
+    --err: #b92b27; --err-bg: #fdf0ef; --err-border: #f0c2bf;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    display: flex; justify-content: center; align-items: center; padding: 20px;
+  }
+  .card {
+    width: 100%; max-width: 380px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 16px; padding: 28px 24px;
+    box-shadow: 0 8px 28px rgba(26, 25, 23, 0.07);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+  .dot {
+    width: 28px; height: 28px; border-radius: 8px; background: var(--brand); color: #fff;
+    display: grid; place-items: center; font-weight: 700; font-size: 15px;
+  }
+  .brand strong { font-size: 18px; letter-spacing: -0.02em; }
+  .hint { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+  label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  input[type="password"] {
+    width: 100%; height: 46px; padding: 0 14px; font-size: 16px;
+    background: var(--bg); color: var(--ink);
+    border: 1px solid var(--border-strong); border-radius: 10px; margin-bottom: 16px;
+  }
+  input[type="password"]:focus { outline: 2px solid var(--brand); outline-offset: 1px; background: #fff; }
+  button {
+    width: 100%; height: 46px; border-radius: 10px; cursor: pointer;
+    background: var(--brand); color: #fff; border: none; font-size: 15px; font-weight: 600;
+  }
+  button:hover { background: var(--brand-hover); }
+  .err {
+    background: var(--err-bg); color: var(--err); border: 1px solid var(--err-border);
+    border-radius: 10px; padding: 10px 12px; font-size: 13.5px; margin-bottom: 14px;
+  }
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand"><span class="dot">1</span><strong>1nabiji</strong></div>
+    <p class="hint">Enter the family password to continue.</p>
+    <form method="post" action="/unlock">
+      <input type="hidden" name="next" value="{{NEXT}}">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+      {{ERROR}}
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>

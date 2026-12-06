@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>1nabiji — Покупки</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+
+<div class="app-shell">
+  <!-- Backdrop for mobile drawer -->
+  <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+
+  <!-- Left Sidebar: Conversation History -->
+  <aside id="sidebar" class="sidebar" aria-label="Chat history">
+    <div class="sidebar-head">
+      <a class="brand-mark" href="/">
+        <span class="brand-dot">1</span>
+        <span>1nabiji</span>
+      </a>
+      <button id="closeSidebarBtn" class="btn btn-icon menu-btn" aria-label="Close menu">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="sidebar-actions">
+      <button id="newChatBtn" class="btn-new-chat">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span data-i18n="newChat">Новый чат</span>
+      </button>
+    </div>
+
+    <div class="sidebar-label" data-i18n="historyTitle">История переписки</div>
+    <div id="historyList" class="history-list"></div>
+
+    <div class="sidebar-foot">
+      <button id="ordersBtn" class="nav-link" style="border:none;background:none;width:100%;cursor:pointer;text-align:left">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+        <span data-i18n="myOrders">ჩემი შეკვეთები</span>
+      </button>
+      <button id="openDisputeNavBtn" class="nav-link" style="border:none;background:none;width:100%;cursor:pointer;text-align:left">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <span data-i18n="openDispute">დავის გახსნა</span>
+      </button>
+      <a class="nav-link" href="/family">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span data-i18n="familyPanel">Кабинет семьи</span>
+      </a>
+    </div>
+  </aside>
+
+  <!-- Main Chat Area -->
+  <div class="main-col">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="openSidebarBtn" class="menu-btn" aria-label="History">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div class="session-title">
+          <strong id="sessionHeading">Покупки продуктов</strong>
+          <span id="sessionSub">Активный диалог</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <!-- Voice playback mute toggle -->
+        <button id="ttsToggleBtn" class="btn btn-icon" title="Озвучка ответов" aria-label="Toggle voice">
+          <svg id="ttsIconOn" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <svg id="ttsIconOff" class="hidden" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        </button>
+
+        <!-- Language Dropdown -->
+        <div class="lang-select-wrap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <select id="langSelect" class="lang-select" aria-label="Language">
+            <option value="ka">ქართული</option>
+            <option value="ru">Русский</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+
+        <!-- End Chat Button -->
+        <button id="endChatBtn" class="btn btn-danger-outline">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/></svg>
+          <span class="hide-mobile" data-i18n="endChat">Завершить чат</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Chat Stream -->
+    <main id="chatScroll" class="chat-scroll" aria-live="polite">
+      <div id="chatLog" class="chat-inner"></div>
+    </main>
+
+    <!-- Basket Card Dock -->
+    <div id="basketDock" class="basket-dock hidden">
+      <section class="basket-card" aria-label="Basket">
+        <div class="basket-head">
+          <div class="basket-venue">
+            <strong id="basketVenue">Корзина</strong>
+            <span id="basketAddr"></span>
+          </div>
+          <div id="basketTotal" class="basket-total mono"></div>
+        </div>
+        <ul id="basketLines" class="basket-lines"></ul>
+        <div class="basket-footer">
+          <div id="basketMeta" style="font-size:12.5px;color:var(--ink-muted)"></div>
+          <div class="basket-actions">
+            <button id="cancelBasketBtn" class="btn" data-i18n="cancel">Отменить</button>
+            <button id="openPayModalBtn" class="btn btn-primary" disabled data-i18n="reviewPay">Подтвердить и оплатить</button>
+          </div>
+        </div>
+        <div id="decisionBanner" class="decision-banner hidden"></div>
+      </section>
+    </div>
+
+    <!-- Ended Chat Banner -->
+    <div id="endedBanner" class="ended-banner hidden">
+      <div class="ended-banner-text">
+        <strong id="endedTitle">ჩატი დასრულდა</strong>
+        <span id="endedSub">მიმოწერა შენახულია ისტორიაში.</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="endedDisputeBtn" class="btn hidden" data-i18n="openDispute">დავის გახსნა</button>
+        <button id="startFreshBtn" class="btn btn-primary" data-i18n="startNewOrder">ახალი ჩატის დაწყება</button>
+      </div>
+    </div>
+
+    <!-- Composer -->
+    <footer id="composerWrap" class="composer-wrap">
+      <div class="composer-inner">
+        <button id="micBtn" class="mic-btn" title="Голосовой ввод" aria-label="Voice input">
+          <svg id="micIconIdle" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          <svg id="micIconRec" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        </button>
+        <input id="chatInput" class="composer-input" type="text" autocomplete="off" placeholder="Напишите, какие продукты нужны…">
+        <button id="sendBtn" class="send-btn" aria-label="Send">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<!-- Payment Confirmation Modal -->
+<div id="payModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="payModalTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="payModalTitle">Подтверждение оплаты</h2>
+      <button id="closePayModalBtn" class="btn btn-icon" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div>
+        <div style="font-size:12.5px;font-weight:600;color:var(--ink-secondary);margin-bottom:6px" data-i18n="payMethodLabel">Способ оплаты</div>
+        <div class="pay-method-group" role="radiogroup" aria-label="Payment method">
+          <button type="button" class="pay-method-btn active" data-rail="tbc_sandbox_gel">
+            <strong data-i18n="railCardTitle">Банковская карта</strong>
+            <span data-i18n="railCardSub">Привязанная карта</span>
+          </button>
+          <button type="button" class="pay-method-btn" data-rail="solana_x402_escrow">
+            <strong data-i18n="railFamilyTitle">Семейный счёт</strong>
+            <span data-i18n="railFamilySub">Быстро и без комиссии</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="summary-box">
+        <div class="summary-row">
+          <span data-i18n="storeLabel">Магазин</span>
+          <strong id="modalStore">—</strong>
+        </div>
+        <div class="summary-row">
+          <span data-i18n="addressLabel">Адрес доставки</span>
+          <span id="modalAddr">—</span>
+        </div>
+        <div id="modalItems"></div>
+        <div class="summary-row">
+          <span data-i18n="deliveryLabel">Доставка</span>
+          <span id="modalDelivery" class="mono">—</span>
+        </div>
+        <div class="summary-row total">
+          <span data-i18n="totalLabel">Итого к оплате</span>
+          <span id="modalTotal" class="mono">—</span>
+        </div>
+      </div>
+
+      <div class="trust-note">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+        <span id="modalTrustText">Оплата пройдёт проверку по семейным лимитам. При превышении лимита запрос отправится на подтверждение семье.</span>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button id="modalBackBtn" class="btn" data-i18n="back">უკან</button>
+      <button id="modalConfirmPayBtn" class="btn btn-primary btn-lg" data-i18n="confirmPayNow">გადახდა</button>
+    </div>
+  </div>
+</div>
+
+<!-- Dispute / Refund Modal -->
+<div id="disputeModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="disputeModalTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="disputeModalTitle" data-i18n="disputeTitle">დავის გახსნა და დაბრუნება</h2>
+      <button id="closeDisputeModalBtn" class="btn btn-icon" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="field-group">
+        <label for="disputeOrderInput" data-i18n="disputeOrderLabel">შეკვეთის ნომერი</label>
+        <input id="disputeOrderInput" class="field-input mono" type="text" placeholder="ord_...">
+      </div>
+      <div class="field-group">
+        <label for="disputeAmountInput" data-i18n="disputeAmountLabel">დაბრუნების თანხა (₾)</label>
+        <input id="disputeAmountInput" class="field-input mono" type="number" step="0.01" min="0.01">
+      </div>
+      <div class="field-group">
+        <label for="disputeNoteInput" data-i18n="disputeNoteLabel">რა პრობლემაა?</label>
+        <input id="disputeNoteInput" class="field-input" type="text">
+      </div>
+      <div class="field-group">
+        <label for="disputeFileInput" data-i18n="disputePhotoLabel">ფოტო (არასავალდებულო)</label>
+        <input id="disputeFileInput" class="field-input" type="file" accept="image/*">
+      </div>
+      <div id="disputeResultBox" class="dispute-result hidden"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="disputeCancelBtn" class="btn" data-i18n="back">უკან</button>
+      <button id="disputeSubmitBtn" class="btn btn-primary" data-i18n="disputeSubmit">გაგზავნა</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script type="module" src="/static/chat.js"></script>
+</body>
+</html>
