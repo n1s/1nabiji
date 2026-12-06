@@ -1,0 +1,5 @@
+I rotated deepseek key. give me full benchmark in each part of the stack from slowest
+
+---
+
+try with clef non flash is it better also test omni
