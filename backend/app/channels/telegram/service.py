@@ -78,14 +78,35 @@ async def polling_lifespan(*, force: bool = False):
         return
 
     dispatcher = create_dispatcher()
-    await configure_menu_button(bot)
+    # A bot that cannot start is a Telegram problem, not an API problem: a
+    # revoked token once crash-looped the whole monolith, taking the web app and
+    # both Android clients with it. Log it, serve without the bot, say so.
+    try:
+        await configure_menu_button(bot)
+    except Exception as exc:  # noqa: BLE001 - never fatal for the API
+        logger.warning("Telegram polling not started (%s); the API runs without the bot", exc)
+        if bot.session is not None:
+            await bot.session.close()
+        yield
+        return
+
     task = asyncio.create_task(dispatcher.start_polling(bot, handle_signals=False))
+
+    def _polling_died(finished: asyncio.Task[None]) -> None:
+        """A poller that dies mid-flight stays dead quietly — unless we say so."""
+        if finished.cancelled():
+            return
+        error = finished.exception()
+        if error is not None:
+            logger.warning("Telegram polling stopped with an error: %s", error)
+
+    task.add_done_callback(_polling_died)
     logger.info("Telegram polling started in monolith process")
     try:
         yield
     finally:
         task.cancel()
-        with suppress(asyncio.CancelledError):
+        with suppress(asyncio.CancelledError, Exception):
             await task
         if bot.session is not None:
             await bot.session.close()
