@@ -1,5 +1,6 @@
-from contextlib import closing
 from __future__ import annotations
+
+from contextlib import closing
 
 import json
 import sqlite3
@@ -29,7 +30,7 @@ class PaymentDatabase:
         return conn
 
     def _init_schema(self, default_rec_id: str) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS recurring_cards (
@@ -144,14 +145,14 @@ class PaymentDatabase:
             conn.commit()
 
     def list_cards(self) -> list[dict[str, Any]]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM recurring_cards WHERE active = 1 ORDER BY created_at DESC"
             ).fetchall()
         return [dict(r) for r in rows]
 
     def get_card(self, rec_id: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM recurring_cards WHERE rec_id = ? AND active = 1", (rec_id,)
             ).fetchone()
@@ -166,7 +167,7 @@ class PaymentDatabase:
         flitt_rectoken: str | None = None,
     ) -> dict[str, Any]:
         ts = _now_iso()
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO recurring_cards (
@@ -188,7 +189,7 @@ class PaymentDatabase:
         }
 
     def delete_card(self, rec_id: str) -> bool:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             cur = conn.execute(
                 "UPDATE recurring_cards SET active = 0 WHERE rec_id = ?", (rec_id,)
             )
@@ -196,21 +197,21 @@ class PaymentDatabase:
             return cur.rowcount > 0
 
     def get_payment_by_idempotency(self, idempotency_key: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM payments WHERE idempotency_key = ?", (idempotency_key,)
             ).fetchone()
         return dict(row) if row else None
 
     def get_payment(self, pay_id: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM payments WHERE pay_id = ?", (pay_id,)
             ).fetchone()
         return dict(row) if row else None
 
     def get_payment_by_order_id(self, order_id: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC LIMIT 1",
                 (order_id,),
@@ -219,7 +220,7 @@ class PaymentDatabase:
 
     def save_payment(self, rec: dict[str, Any]) -> None:
         now = _now_iso()
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO payments (
@@ -281,7 +282,7 @@ class PaymentDatabase:
         inc_poll: bool = False,
         merchant_checkout: dict[str, Any] | None = None,
     ) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute("SELECT * FROM payments WHERE pay_id = ?", (pay_id,)).fetchone()
             if not row:
                 return
@@ -308,7 +309,7 @@ class PaymentDatabase:
             conn.commit()
 
     def append_event(self, pay_id: str, event_type: str, detail: dict[str, Any]) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 "INSERT INTO payment_events (pay_id, event_type, detail_json, timestamp) VALUES (?, ?, ?, ?)",
                 (pay_id, event_type, json.dumps(detail, ensure_ascii=False), _now_iso()),
@@ -316,7 +317,7 @@ class PaymentDatabase:
             conn.commit()
 
     def list_events(self, pay_id: str) -> list[dict[str, Any]]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT event_type, detail_json, timestamp FROM payment_events WHERE pay_id = ? ORDER BY id ASC",
                 (pay_id,),
@@ -331,14 +332,14 @@ class PaymentDatabase:
         ]
 
     def get_refund_by_idempotency(self, idempotency_key: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM refunds WHERE idempotency_key = ?", (idempotency_key,)
             ).fetchone()
         return dict(row) if row else None
 
     def save_refund(self, rec: dict[str, Any]) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO refunds (
@@ -367,14 +368,14 @@ class PaymentDatabase:
             conn.commit()
 
     def list_payments(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM payments ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
 
     def list_refunds(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM refunds ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()

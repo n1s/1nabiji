@@ -1,5 +1,6 @@
-from contextlib import closing
 from __future__ import annotations
+
+from contextlib import closing
 
 import hashlib
 import json
@@ -51,7 +52,7 @@ class GuardDatabase:
         return conn
 
     def _init_schema(self) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS mandates (
@@ -160,7 +161,7 @@ class GuardDatabase:
         ts = _now_iso()
         event_id = f"aud_{uuid.uuid4().hex[:12]}"
 
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             last = conn.execute(
                 "SELECT seq, entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1"
             ).fetchone()
@@ -202,7 +203,7 @@ class GuardDatabase:
         }
 
     def verify_audit_chain(self) -> dict[str, Any]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM audit_log ORDER BY seq ASC"
             ).fetchall()
@@ -237,7 +238,7 @@ class GuardDatabase:
         }
 
     def list_audit_entries(self, limit: int = 100) -> list[dict[str, Any]]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM audit_log ORDER BY seq DESC LIMIT ?", (limit,)
             ).fetchall()
@@ -262,7 +263,7 @@ class GuardDatabase:
     # Mandates, Daily Usage, FX, Tokens, HITL, Refunds
     # ------------------------------------------------------------------
     def save_mandate(self, mandate_id: str, payload: dict[str, Any]) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 "INSERT OR REPLACE INTO mandates (mandate_id, payload_json, created_at) VALUES (?, ?, ?)",
                 (mandate_id, json.dumps(payload, ensure_ascii=False), _now_iso()),
@@ -272,7 +273,7 @@ class GuardDatabase:
     def list_mandates(self, limit: int = 50) -> list[dict[str, Any]]:
         """Newest first — lets a client recover the active mandate without
         keeping the id in browser storage."""
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT payload_json FROM mandates ORDER BY created_at DESC LIMIT ?",
                 (limit,),
@@ -280,7 +281,7 @@ class GuardDatabase:
         return [json.loads(r["payload_json"]) for r in rows]
 
     def get_mandate(self, mandate_id: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT payload_json FROM mandates WHERE mandate_id = ?",
                 (mandate_id,),
@@ -288,7 +289,7 @@ class GuardDatabase:
         return json.loads(row["payload_json"]) if row else None
 
     def save_fx_quote(self, quote: dict[str, Any]) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO fx_quotes
@@ -308,7 +309,7 @@ class GuardDatabase:
             conn.commit()
 
     def get_fx_quote(self, quote_id: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM fx_quotes WHERE quote_id = ?", (quote_id,)
             ).fetchone()
@@ -328,7 +329,7 @@ class GuardDatabase:
 
     def get_daily_usage(self, mandate_id: str, day_utc: str | None = None) -> tuple[int, float]:
         day = day_utc or _today_utc()
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT orders_count, spent_gel FROM daily_usage WHERE mandate_id = ? AND day_utc = ?",
                 (mandate_id, day),
@@ -341,7 +342,7 @@ class GuardDatabase:
         self, mandate_id: str, amount_gel: float, day_utc: str | None = None
     ) -> tuple[int, float]:
         day = day_utc or _today_utc()
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT orders_count, spent_gel FROM daily_usage WHERE mandate_id = ? AND day_utc = ?",
                 (mandate_id, day),
@@ -359,7 +360,7 @@ class GuardDatabase:
         return new_cnt, new_spent
 
     def save_token(self, token_id: str, token_type: str, payload: dict[str, Any]) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO issued_tokens (token_id, token_type, payload_json, consumed)
@@ -372,7 +373,7 @@ class GuardDatabase:
     def check_and_consume_token(
         self, token_id: str, token_type: str, consume: bool = True
     ) -> tuple[bool, str]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT token_type, consumed FROM issued_tokens WHERE token_id = ?",
                 (token_id,),
@@ -393,7 +394,7 @@ class GuardDatabase:
 
     def save_approver(self, approver_id: str, public_key_b64: str, label: str, created_at: str) -> None:
         """Remember a phone that may approve, by the key only it holds."""
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 "INSERT OR REPLACE INTO approvers (approver_id, public_key_b64, label, created_at)"
                 " VALUES (?, ?, ?, ?)",
@@ -401,21 +402,21 @@ class GuardDatabase:
             )
 
     def get_approver(self, approver_id: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM approvers WHERE approver_id = ?", (approver_id,)
             ).fetchone()
         return dict(row) if row else None
 
     def list_approvers(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM approvers ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
 
     def delete_approver(self, approver_id: str) -> bool:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             cur = conn.execute("DELETE FROM approvers WHERE approver_id = ?", (approver_id,))
         return cur.rowcount > 0
 
@@ -428,7 +429,7 @@ class GuardDatabase:
         canonical_total_gel: float,
         fx_quote_id: str,
     ) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO hitl_requests
@@ -448,7 +449,7 @@ class GuardDatabase:
             conn.commit()
 
     def get_hitl_request(self, hitl_id: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM hitl_requests WHERE hitl_id = ?", (hitl_id,)
             ).fetchone()
@@ -457,7 +458,7 @@ class GuardDatabase:
     def list_hitl_requests(
         self, status: str | None = None, limit: int = 50
     ) -> list[dict[str, Any]]:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             if status:
                 rows = conn.execute(
                     "SELECT * FROM hitl_requests WHERE status = ? ORDER BY created_at DESC LIMIT ?",
@@ -486,7 +487,7 @@ class GuardDatabase:
         note: str,
         payment_token: dict[str, Any] | None = None,
     ) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 UPDATE hitl_requests
@@ -505,14 +506,14 @@ class GuardDatabase:
             conn.commit()
 
     def find_refund_by_order(self, order_id: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM refund_claims WHERE order_id = ?", (order_id,)
             ).fetchone()
         return dict(row) if row else None
 
     def find_refund_by_photo(self, photo_sha256: str) -> dict[str, Any] | None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM refund_claims WHERE photo_sha256 = ?", (photo_sha256,)
             ).fetchone()
@@ -526,7 +527,7 @@ class GuardDatabase:
         amount_gel: float,
         refund_token_id: str,
     ) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO refund_claims
