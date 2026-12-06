@@ -665,3 +665,44 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     assert ref_inj.status_code == 200
     assert ref_inj.json()["policy_decision"] == "BLOCKED"
     assert ref_inj.json()["vision_verdict"]["visible_text_injection_flag"] is True
+
+
+def test_the_family_ceiling_binds_the_next_conversation(monolith_client: TestClient):
+    """A limit the family set is not advice.
+
+    Before this, every session minted its own mandate with the defaults, so a
+    ceiling of 1 GEL on one mandate meant nothing to the next conversation, the
+    next phone, or the next morning. The regression this locks: one family, one
+    mandate, and the lowered limit blocks the purchase after it.
+    """
+    first = monolith_client.post(
+        "/agent/chat", json={"session_id": "s_ceiling_1", "message": "მინდა პური"}
+    )
+    assert first.status_code == 200
+    paid = monolith_client.post(
+        "/agent/chat",
+        json={"session_id": "s_ceiling_1", "message": "დიახ", "confirm_intent": True},
+    ).json()
+    mandate_id = paid["mandate_id"]
+    assert mandate_id, "the first purchase must sign a family mandate"
+
+    # The family lowers the ceiling to one lari.
+    patched = monolith_client.patch(
+        f"/guard/mandates/{mandate_id}",
+        json={"daily_limit_gel": 1.0, "per_order_auto_limit_gel": 1.0},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["daily_limit_gel"] == 1.0
+
+    # A fresh session — a new phone, or the next day — is held to it.
+    second = monolith_client.post(
+        "/agent/chat", json={"session_id": "s_ceiling_2", "message": "მინდა პური"}
+    ).json()
+    assert second["mandate_id"] == mandate_id, "a new session minted itself a fresh mandate"
+
+    blocked = monolith_client.post(
+        "/agent/chat",
+        json={"session_id": "s_ceiling_2", "message": "დიახ", "confirm_intent": True},
+    ).json()
+    assert blocked["policy_decision"] == "BLOCKED"
+    assert "daily_limit_exceeded" in (blocked["reason"] or ""), blocked["reason"]

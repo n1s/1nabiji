@@ -104,6 +104,9 @@ def test_solana_stage9_bootstrap_approve_revoke_and_guard_freeze(tmp_path: Path)
                 "payment_rail": "solana_x402_escrow",
                 "daily_limit_gel": 60.0,
                 "per_order_auto_limit_gel": 40.0,
+                # A fresh budget for this scenario: the family mandate now keeps
+                # its daily counters, which is the point of a daily limit.
+                "replace": True,
             },
         )
         assert m_resp.status_code == 200

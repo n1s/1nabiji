@@ -67,7 +67,9 @@ def test_update_unknown_mandate_raises(fw: GuardFirewall) -> None:
 
 def test_list_returns_newest_first(fw: GuardFirewall) -> None:
     first = fw.create_mandate(CreateMandateRequest(daily_limit_gel=50))
-    second = fw.create_mandate(CreateMandateRequest(daily_limit_gel=70))
+    # `replace`: one family has one budget per rail, so a second mandate for the
+    # same pair is now the same mandate unless it is asked for on purpose.
+    second = fw.create_mandate(CreateMandateRequest(daily_limit_gel=70, replace=True))
     listed = fw.list_mandates(limit=10)
     assert [m.mandate_id for m in listed][:2] == [second.mandate_id, first.mandate_id]
 

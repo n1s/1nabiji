@@ -61,6 +61,10 @@ class CreateMandateRequest(BaseModel):
     fx_quote_ttl_sec: int = Field(default=300, ge=30, le=3600)
     delivery_address: str = "Tbilisi, Rustaveli Ave 12"
     ttl_hours: int = Field(default=24, ge=1, le=720)
+    # One family, one budget: an unexpired mandate for this principal and
+    # beneficiary is returned instead of a new one, so a caller cannot mint
+    # itself a fresh ceiling by asking again. `replace` starts over on purpose.
+    replace: bool = False
 
 
 class UpdateMandateRequest(BaseModel):

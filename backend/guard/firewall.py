@@ -101,8 +101,44 @@ class GuardFirewall:
     # ------------------------------------------------------------------
     # 1. AP2 Mandate (Ed25519)
     # ------------------------------------------------------------------
+    def _family_mandate(
+        self, principal: str, beneficiary: str, payment_rail: str, now: datetime
+    ) -> AP2Mandate | None:
+        """The live mandate this pair already has, if any.
+
+        Limits are the family's decision, not a per-call default: returning the
+        existing mandate is what makes "the ceiling she set" mean something for
+        the next conversation, the next phone and the next day.
+        """
+        for raw in self.db.list_mandates(limit=200):
+            try:
+                candidate = AP2Mandate(**raw)
+            except Exception:  # noqa: BLE001 - a malformed row must not block the rest
+                continue
+            if (
+                candidate.principal != principal
+                or candidate.beneficiary != beneficiary
+                or candidate.payment_rail != payment_rail
+            ):
+                continue
+            try:
+                expires = datetime.fromisoformat(candidate.expires)
+            except ValueError:
+                continue
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            if expires > now:
+                return candidate
+        return None
+
     def create_mandate(self, req: CreateMandateRequest) -> AP2Mandate:
         now = _now_utc()
+        if not req.replace:
+            existing = self._family_mandate(
+                req.principal, req.beneficiary, req.payment_rail, now
+            )
+            if existing is not None:
+                return existing
         exp = now + timedelta(hours=req.ttl_hours)
         mandate_id = f"ap2_{uuid.uuid4().hex[:12]}"
         defaults = AP2Mandate(

@@ -660,3 +660,18 @@ def test_refund_blast_radius_and_audit_chain_immutability(env):
             conn.execute("UPDATE audit_log SET decision = 'APPROVED' WHERE seq = 1")
         with pytest.raises(sqlite3.DatabaseError, match="append-only"):
             conn.execute("DELETE FROM audit_log WHERE seq = 1")
+
+
+def test_one_family_one_budget(env):
+    """Asking for a mandate twice returns the family's decision, not a fresh
+    set of defaults — otherwise a caller can mint itself a bigger ceiling."""
+    first = env.guard_client.post("/guard/mandates", json={"daily_limit_gel": 5.0}).json()
+    again = env.guard_client.post("/guard/mandates", json={"daily_limit_gel": 500.0}).json()
+    assert again["mandate_id"] == first["mandate_id"]
+    assert again["daily_limit_gel"] == 5.0, "a second call must not raise the ceiling"
+
+    replaced = env.guard_client.post(
+        "/guard/mandates", json={"daily_limit_gel": 500.0, "replace": True}
+    ).json()
+    assert replaced["mandate_id"] != first["mandate_id"]
+    assert replaced["daily_limit_gel"] == 500.0
