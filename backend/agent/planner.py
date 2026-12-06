@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -875,15 +876,62 @@ class ShoppingPlannerAgent:
                 excluded_modifiers=excluded_modifiers,
             )
             sanitized_stores: list[dict[str, Any]] = []
-            for store in cmp_res.get("stores") or []:
+            stores_in = cmp_res.get("stores") or []
+
+            # Quarantine the stores concurrently. Each store's items are inspected
+            # independently — nothing in store A's verdict informs store B's — so
+            # awaiting them in a loop bought nothing but latency: it was five
+            # sequential LLM calls, ~3.3s of a ~4s turn. `gather` makes it one
+            # round-trip wide, so the turn costs the slowest store, not the sum.
+            #
+            # `return_exceptions` keeps one store's failure from taking down the
+            # others: a store we could not inspect is reported as having no safe
+            # items, which is the fail-closed direction — the planner will simply
+            # not offer it, rather than offering uninspected products.
+            matched_by_store: list[list[tuple[int, dict[str, Any]]]] = []
+            for store in stores_in:
                 raw_lines = store.get("lines") or []
-                matched_pairs: list[tuple[int, dict[str, Any]]] = [
-                    (idx, ln["item"])
-                    for idx, ln in enumerate(raw_lines)
-                    if ln.get("matched") and ln.get("item")
-                ]
-                raw_items = [pair[1] for pair in matched_pairs]
-                q_res = await self.quarantine.sanitize_products(raw_items)
+                matched_by_store.append(
+                    [
+                        (idx, ln["item"])
+                        for idx, ln in enumerate(raw_lines)
+                        if ln.get("matched") and ln.get("item")
+                    ]
+                )
+
+            q_results = await asyncio.gather(
+                *(
+                    self.quarantine.sanitize_products([pair[1] for pair in pairs])
+                    for pairs in matched_by_store
+                ),
+                return_exceptions=True,
+            )
+
+            for store, matched_pairs, q_res in zip(
+                stores_in, matched_by_store, q_results
+            ):
+                if isinstance(q_res, BaseException):
+                    logger.warning(
+                        "quarantine failed for %s (%s); offering no items from it",
+                        store.get("merchant_id"),
+                        q_res,
+                    )
+                    sanitized_stores.append(
+                        {
+                            "merchant_id": store.get("merchant_id"),
+                            "venue_slug": store.get("venue_slug"),
+                            "venue_name": store.get("venue_name"),
+                            "covered_count": store.get("covered_count"),
+                            "total_gel": store.get("total_gel"),
+                            "delivery_fee_gel": store.get("delivery_fee_gel"),
+                            "safe_items": [],
+                            "safe_spec_indices": [],
+                            "quarantined_unsafe_count": 0,
+                            "quarantine_failed": True,
+                        }
+                    )
+                    continue
+
                 safe_id_set = {it.item_id for it in q_res.safe_items}
                 safe_spec_indices = [
                     idx
