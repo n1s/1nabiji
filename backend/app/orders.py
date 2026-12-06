@@ -35,7 +35,7 @@ def _clean_name(name: str) -> str:
     return _INVISIBLE.sub("", _BARCODE_PREFIX.sub("", name or "")).strip()
 
 
-def _recorded_lines(cart_id: str) -> list[dict[str, Any]]:
+def _recorded_lines(cart_id: str) -> tuple[list[dict[str, Any]], str]:
     """What the agent recorded for this cart when it built it.
 
     A live cart expires within the hour, so the merchant's store cannot answer
@@ -45,7 +45,7 @@ def _recorded_lines(cart_id: str) -> list[dict[str, Any]]:
     try:
         db = sqlite3.connect(f"file:{agent_settings.db_path}?mode=ro", uri=True)
     except sqlite3.Error:
-        return []
+        return [], ""
     try:
         row = db.execute(
             "select basket_json from conversation_messages"
@@ -54,16 +54,16 @@ def _recorded_lines(cart_id: str) -> list[dict[str, Any]]:
             (cart_id,),
         ).fetchone()
     except sqlite3.Error:
-        return []
+        return [], ""
     finally:
         db.close()
     if not row or not row[0]:
-        return []
+        return [], ""
     try:
         basket = json.loads(row[0])
     except json.JSONDecodeError:
-        return []
-    return [
+        return [], ""
+    lines = [
         {
             "item_id": line.get("item_id"),
             "name_ka": _clean_name(line.get("name_ka") or line.get("name_en") or ""),
@@ -75,6 +75,7 @@ def _recorded_lines(cart_id: str) -> list[dict[str, Any]]:
         }
         for line in (basket.get("lines") or [])
     ]
+    return lines, str(basket.get("venue_name") or "")
 
 
 def _lines_for(cart_id: str | None) -> tuple[list[dict[str, Any]], str]:
@@ -88,7 +89,7 @@ def _lines_for(cart_id: str | None) -> tuple[list[dict[str, Any]], str]:
     if cart is None:
         # The cart has aged out of the merchant's store; the conversation still
         # remembers what was in it.
-        return _recorded_lines(cart_id), ""
+        return _recorded_lines(cart_id)
     lines = [
         {
             "item_id": ln.item_id,
