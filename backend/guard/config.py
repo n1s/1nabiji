@@ -52,22 +52,6 @@ class GuardSettings(BaseModel):
     guard_llm_model: str = _model
     guard_llm_timeout_sec: float = float(os.getenv("GUARD_LLM_TIMEOUT_SEC", "8.0"))
 
-    # Clef Flash decision provider (optional). When configured it answers the
-    # guard's single typed question ("is there an injection?") instead of
-    # spending chat-model tokens on JSON we would have to re-validate. The chat
-    # rail stays untouched for anything that needs free text.
-    clef_api_key: str = os.getenv("CLEF_API_KEY", "").strip()
-    clef_base_url: str = os.getenv("CLEF_BASE_URL", "").strip()
-    clef_enabled: bool = os.getenv("GUARD_CLEF_ENABLED", "1").strip().lower() not in (
-        "0",
-        "false",
-        "no",
-        "",
-    )
-    # Below this P(injection) Clef is ignored and the floor alone decides; above
-    # it Clef may ADD a flag. Clef never clears a deterministic catch.
-    clef_injection_threshold: float = float(os.getenv("CLEF_INJECTION_THRESHOLD", "0.5"))
-
     # Token TTLs
     payment_token_ttl_sec: int = int(os.getenv("PAYMENT_TOKEN_TTL_SEC", "300"))
     refund_token_ttl_sec: int = int(os.getenv("REFUND_TOKEN_TTL_SEC", "600"))
