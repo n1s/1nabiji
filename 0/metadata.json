@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.13.4",
+  "checkpoint_id": "01M95NQDPJ77B4JP6YECEJK2TB",
+  "session_id": "01a24b3b-26ae-70e4-8683-4e826eb7e23c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-06T12:37:11.903105936Z",
+  "branch": "feat/clef-decisions",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/deploy.yml"
+  ],
+  "agent": "Pi",
+  "model": "deepseek-v4.1-flash-sg",
+  "turn_id": "4b5e44f5d778",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 449,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 198912,
+    "output_tokens": 680,
+    "api_call_count": 2
+  },
+  "session_token_usage": {
+    "input_tokens": 65551,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 8755328,
+    "output_tokens": 49608,
+    "api_call_count": 145
+  },
+  "redaction": {
+    "replacements": 46,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 45,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 8
+  }
+}
