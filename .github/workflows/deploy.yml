@@ -1,22 +1,25 @@
-# CI on every push to master: run the full test suite on a GitHub runner.
+# Deploy on every push to master: tests on the runner, deploy from a1 itself.
 #
-# Deploy architecture: a1 (dev.heybatumi.com) is only reachable over Tailscale,
-# which GitHub-hosted runners cannot join — so CI cannot SSH-push from here.
-# Instead a1 runs `scripts/pull_deploy.sh` on a systemd timer (every minute):
-# it deploys `origin/master` whenever its tip changes (state file
-# `~/1nabiji/.deploy-state/master.sha`). Install once from a Tailscale-connected
-# machine with `scripts/install_pull_deploy.sh`.
+# a1 (dev.heybatumi.com) exposes public sshd on port 1337, so CI can SSH-push:
+#   1. `test` — full pytest suite on a GitHub runner
+#   2. `deploy` — SSH to a1 and run scripts/pull_deploy.sh, which deploys
+#      origin/master (now this push) with the version stamp.
+# A systemd timer on a1 (1nabiji-pull-deploy.timer) also runs pull_deploy.sh
+# every minute as a fallback, so a missed webhook still converges.
 #
-# Result: push → tests pass here → a1 deploys within ~1 min on its own.
+# Required repo secrets:
+#   DEPLOY_SSH_KEY    private key whose public half is in a1:~/.ssh/authorized_keys
+# (host/user/port are constants: 100.99.72.13 is a1's Tailscale IP, but the
+# public path is 129.159.10.237:1337 — same host as dev.heybatumi.com).
 
-name: CI (master)
+name: Deploy (master)
 
 on:
   push:
     branches: [master]
 
 concurrency:
-  group: ci-master
+  group: deploy-master
   cancel-in-progress: false
 
 jobs:
@@ -35,3 +38,20 @@ jobs:
         run: |
           uv sync --dev
           PYTHONPATH=backend:contracts uv run pytest tests backend/guard/tests backend/merchant/tests backend/payment/tests -q
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Deploy on a1
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: dev.heybatumi.com
+          username: ubuntu
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: 1337
+          script_stop: true
+          script: |
+            rm -f ~/1nabiji/.deploy-state/master.sha
+            bash ~/1nabiji/scripts/pull_deploy.sh

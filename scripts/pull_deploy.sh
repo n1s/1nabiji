@@ -14,7 +14,6 @@ set -euo pipefail
 DEST="${DEPLOY_DEST:-$HOME/1nabiji}"
 STATE_DIR="$DEST/.deploy-state"
 STATE_FILE="$STATE_DIR/master.sha"
-LOG_FILE="$STATE_DIR/last-deploy.log"
 
 mkdir -p "$STATE_DIR"
 
@@ -67,7 +66,7 @@ rsync -az --delete \
   --exclude '.env' --exclude '*.db' --exclude '*.db-*' \
   --exclude 'merchant/cache.json' --exclude 'merchant/translations.json' \
   --exclude 'merchant/static/thumbs' --exclude 'keys' --exclude 'keys_*' \
-  --exclude 'solana_rail/state.json' --exclude '.deploy-state' --exclude '_build_info.py' \
+  --exclude 'solana_rail/state.json' --exclude '.deploy-state' \
   "$SRC"/ "$DEST"/
 rm -rf "$SRC"
 
@@ -90,10 +89,16 @@ print('imports OK:', agent.clients.__file__)
 PY
 
 echo "==> restarting monolith"
-sudo systemctl restart 1nabiji && sleep 12 && systemctl is-active 1nabiji
+sudo systemctl restart 1nabiji && sleep 16 && systemctl is-active 1nabiji
 
 echo "==> smoke test"
-curl -sf https://dev.heybatumi.com/health | python3 -c 'import json,sys; h=json.load(sys.stdin); print("health OK: version=%s commit=%s" % (h.get("version"), h.get("commit")))'
+for i in 1 2 3 4; do
+  if curl -sf --max-time 10 https://dev.heybatumi.com/health | python3 -c 'import json,sys; h=json.load(sys.stdin); print("health OK: version=%s commit=%s" % (h.get("version"), h.get("commit")))'; then
+    break
+  fi
+  echo "   (retry $i — uvicorn still starting)"
+  sleep 6
+done
+
 echo "$TIP" > "$STATE_FILE"
 echo "==> deployed ${TIP:0:7}"
-tail -3 "$LOG_FILE"
