@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import asyncio
 import hashlib
 import hmac
@@ -10,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from merchant.cache import GROCERY_SYNONYMS, JsonDiskCache, _term_matches, _tokenize
+from merchant.cart_store import CartStore
 from merchant.config import CANONICAL_MERCHANTS, resolve_canonical_merchant, settings
 from merchant.malicious import MALICIOUS_VENUE, build_malicious_items
 from merchant.models import (
@@ -248,7 +252,18 @@ class UCPService:
 
         self.wolt = wolt
         self.cache = cache
-        self._carts: dict[str, CartMandate] = {}
+        # Carts outlive the process: the guard verifies them server-side, so a
+        # restart must not turn an approved basket into "cart not found".
+        # Deliberately a sibling of cache.json, not cache.json itself — sharing
+        # that file would let a cart write race the catalog cache.
+        self.carts = CartStore(
+            Path(
+                os.getenv(
+                    "MERCHANT_CART_FILE",
+                    str(settings.cache_file.with_name("carts.json")),
+                )
+            )
+        )
         self._orders: dict[str, UCPCheckoutResponse] = {}
         self._idempotency: dict[str, str] = {}
         self._pending_x402_orders: dict[str, dict[str, Any]] = {}
@@ -567,15 +582,15 @@ class UCPService:
             expires_at=expires.isoformat(),
             signature=_sign_mandate(unsigned_body),
         )
-        self._carts[cart_id] = mandate
+        self.carts.put(mandate)
         return CreateCartResponse(cart_id=cart_id, cart_mandate=mandate)
 
     def get_cart(self, cart_id: str) -> CartMandate | None:
-        return self._carts.get(cart_id)
+        return self.carts.get(cart_id)
 
     async def verify_prices(self, req: PriceVerifyRequest) -> PriceVerifyResponse:
         if req.cart_id:
-            cart = self._carts.get(req.cart_id)
+            cart = self.carts.get(req.cart_id)
             if not cart:
                 return PriceVerifyResponse(
                     valid=False,
@@ -685,7 +700,7 @@ class UCPService:
             resp_hdr = self._x402_responses.get(existing_order.order_id)
             return existing_order.model_copy(update={"idempotent_replay": True}), resp_hdr
 
-        cart = self._carts.get(req.cart_id)
+        cart = self.carts.get(req.cart_id)
         if not cart:
             raise KeyError(f"Cart '{req.cart_id}' not found")
         if req.cart_hash and req.cart_hash != cart.cart_hash:

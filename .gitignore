@@ -66,6 +66,9 @@ merchant/cache.json
 backend/merchant/cache.json
 merchant/translations.json
 backend/merchant/translations.json
+# Live cart mandates: runtime state, written on every create_cart.
+merchant/carts.json
+backend/merchant/carts.json
 
 # Media / IDE
 media/

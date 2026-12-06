@@ -8,6 +8,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from collections.abc import AsyncIterator
+
 from openai import AsyncOpenAI
 
 from agent.clients import AgentStoreAndPolicyClient
@@ -1569,6 +1571,38 @@ class ShoppingPlannerAgent:
             model="deterministic-planner",
         )
 
+    @staticmethod
+    def reply_text(resp: AgentChatResponse) -> str:
+        """The single line the user hears, in the language they used."""
+        if resp.language == "ru":
+            return resp.reply_ru or resp.reply_en or resp.reply_ka
+        if resp.language == "en":
+            return resp.reply_en or resp.reply_ka or resp.reply_ru
+        return resp.reply_ka or resp.reply_en or resp.reply_ru
+
+    async def stream_turn(
+        self, req: AgentChatRequest, st: Any
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield `{node: ...}` as each graph node completes, then the response.
+
+        `chat()` runs the same graph to completion and returns one object, which
+        leaves the caller with nothing to show while it works. This is the same
+        turn, observed: the side effects (history, DB rows, payment) all happen
+        inside `chat()`, so this yields progress only and finishes by handing
+        back the final response for `chat()`-equivalent bookkeeping.
+        """
+        graph = self._get_graph()
+        initial = {
+            "req": req,
+            "st": st,
+            "graph_nodes": [],
+            "quarantine_events": [],
+            "tool_trace": [],
+        }
+        async for chunk in graph.astream(initial, stream_mode="updates"):
+            for node, update in (chunk or {}).items():
+                yield {"node": node, "update": update}
+
     async def chat(self, req: AgentChatRequest) -> AgentChatResponse:
         t0 = time.perf_counter()
         st = self._get_session(req.session_id, req)
@@ -1628,12 +1662,7 @@ class ShoppingPlannerAgent:
             resp = await self._deterministic_turn(req, st)
 
         latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
-        if resp.language == "ru":
-            reply_text = resp.reply_ru or resp.reply_en or resp.reply_ka
-        elif resp.language == "en":
-            reply_text = resp.reply_en or resp.reply_ka or resp.reply_ru
-        else:
-            reply_text = resp.reply_ka or resp.reply_en or resp.reply_ru
+        reply_text = self.reply_text(resp)
 
         if len(st.history) == prev_hist_len:
             st.history.append({"role": "user", "content": req.message})
