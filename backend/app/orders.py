@@ -13,12 +13,58 @@ from __future__ import annotations
 
 from typing import Any
 
+import json
+import sqlite3
+
 from fastapi import APIRouter, Query
 
+from agent.config import settings as agent_settings
 from merchant import main as merchant_main
 from payment import main as payment_main
 
 router = APIRouter(prefix="/api", tags=["orders"])
+
+
+def _recorded_lines(cart_id: str) -> list[dict[str, Any]]:
+    """What the agent recorded for this cart when it built it.
+
+    A live cart expires within the hour, so the merchant's store cannot answer
+    for yesterday. The conversation is the durable record: the agent wrote the
+    basket it proposed, lines and all, and that is what the family ordered.
+    """
+    try:
+        db = sqlite3.connect(f"file:{agent_settings.db_path}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        row = db.execute(
+            "select basket_json from conversation_messages"
+            " where cart_id = ? and basket_json is not null"
+            " order by created_at desc limit 1",
+            (cart_id,),
+        ).fetchone()
+    except sqlite3.Error:
+        return []
+    finally:
+        db.close()
+    if not row or not row[0]:
+        return []
+    try:
+        basket = json.loads(row[0])
+    except json.JSONDecodeError:
+        return []
+    return [
+        {
+            "item_id": line.get("item_id"),
+            "name_ka": line.get("name_ka") or line.get("name_en"),
+            "name_en": line.get("name_en") or line.get("name_ka"),
+            "category": line.get("category"),
+            "quantity": line.get("quantity") or 1,
+            "unit_price_gel": line.get("unit_price_gel"),
+            "line_total_gel": line.get("line_total_gel"),
+        }
+        for line in (basket.get("lines") or [])
+    ]
 
 
 def _lines_for(cart_id: str | None) -> tuple[list[dict[str, Any]], str]:
@@ -30,7 +76,9 @@ def _lines_for(cart_id: str | None) -> tuple[list[dict[str, Any]], str]:
     except Exception:  # noqa: BLE001 - a missing cart is not a failed list
         return [], ""
     if cart is None:
-        return [], ""
+        # The cart has aged out of the merchant's store; the conversation still
+        # remembers what was in it.
+        return _recorded_lines(cart_id), ""
     lines = [
         {
             "item_id": ln.item_id,
