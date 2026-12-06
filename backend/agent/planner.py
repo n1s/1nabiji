@@ -380,24 +380,27 @@ class ShoppingPlannerAgent:
     async def _ensure_mandate(
         self, st: AgentSessionState, preferred_rail: str | None = None
     ) -> str:
+        existing: dict[str, Any] | None = None
         if st.mandate_id:
             existing = await self.clients.get_mandate(st.mandate_id)
             if existing:
                 if not preferred_rail or existing.get("payment_rail") == preferred_rail:
                     return st.mandate_id
-        rail = preferred_rail or "tbc_sandbox_gel"
-        created = await self.clients.create_mandate(
-            {
-                "principal": "child_abroad_nika",
-                "beneficiary": "parent_tbilisi_nino",
-                "payment_rail": rail,
-                "daily_limit_gel": 60.0,
-                "per_order_auto_limit_gel": 40.0,
-                "auto_refund_limit_gel": 25.0,
-                "max_orders_per_day": 5,
-                "delivery_address": st.delivery_address,
-            }
-        )
+        rail = preferred_rail or (existing.get("payment_rail") if existing else None) or "tbc_sandbox_gel"
+        payload: dict[str, Any] = {
+            "principal": (existing or {}).get("principal") or "child_abroad_nika",
+            "beneficiary": (existing or {}).get("beneficiary") or "parent_tbilisi_nino",
+            "payment_rail": rail,
+            "daily_limit_gel": float((existing or {}).get("daily_limit_gel") or 60.0),
+            "per_order_auto_limit_gel": float((existing or {}).get("per_order_auto_limit_gel") or 40.0),
+            "auto_refund_limit_gel": float((existing or {}).get("auto_refund_limit_gel") or 25.0),
+            "max_orders_per_day": int((existing or {}).get("max_orders_per_day") or 5),
+            "delivery_address": (existing or {}).get("delivery_address") or st.delivery_address,
+        }
+        for opt_key in ("categories_allowed", "categories_blocked", "merchants_allowed"):
+            if existing and existing.get(opt_key) is not None:
+                payload[opt_key] = existing[opt_key]
+        created = await self.clients.create_mandate(payload)
         st.mandate_id = created["mandate_id"]
         return st.mandate_id
 
