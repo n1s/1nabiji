@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.13.4",
+  "checkpoint_id": "01M95HYSV4T8DEHFGCKWFW780A",
+  "session_id": "01a24a8d-70bf-73cc-88c2-96b2b526fe61",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-06T11:31:19.239354583Z",
+  "branch": "master",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".env.example",
+    ".github/workflows/deploy.yml",
+    "tests/unit/test_voice_providers.py"
+  ],
+  "agent": "Pi",
+  "model": "deepseek-v4.1-flash-sg",
+  "turn_id": "5e270fc77c50",
+  "checkpoint_transcript_start": 669,
+  "transcript_lines_at_start": 669,
+  "compact_transcript_start": 340,
+  "token_usage": {
+    "input_tokens": 7340,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4148608,
+    "output_tokens": 6887,
+    "api_call_count": 19
+  },
+  "session_token_usage": {
+    "input_tokens": 230957,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 42235776,
+    "output_tokens": 149484,
+    "api_call_count": 336
+  },
+  "redaction": {
+    "replacements": 54,
+    "layers": {
+      "betterleaks": 49,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 12
+  }
+}
