@@ -117,6 +117,18 @@ async def create_mandate(req: CreateMandateRequest) -> AP2Mandate:
     return firewall.create_mandate(req)
 
 
+@app.get("/guard/usage")
+async def mandate_usage(mandate_id: str = Query(..., min_length=3)) -> dict[str, Any]:
+    """What this mandate has actually spent today, as the guard counts it.
+
+    The same row the limits are enforced from: a client that adds up payments
+    itself can disagree with the rule that refuses the next one, and the family
+    then reads two different numbers for one day.
+    """
+    orders, spent = firewall.db.get_daily_usage(mandate_id)
+    return {"mandate_id": mandate_id, "orders_count": orders, "spent_gel": round(spent, 2)}
+
+
 @app.get("/guard/mandates", response_model=list[AP2Mandate])
 async def list_mandates(limit: int = Query(default=50, ge=1, le=500)) -> list[AP2Mandate]:
     """Newest first. The dashboard uses this to recover the active mandate when

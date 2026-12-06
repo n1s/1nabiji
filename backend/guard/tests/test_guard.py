@@ -759,3 +759,26 @@ def test_the_daughters_phone_approves_above_the_limit_by_signature(env):
     approved = decide(hitl_ok, signed(hitl_ok, amount_ok))
     assert approved["decision"] == "APPROVED"
     assert approved["payment_token"] is not None
+
+
+def test_usage_is_the_number_the_limits_use(env):
+    """One day, one number: the client must be able to read what the guard counts,
+    not add up a payment list that can disagree with it."""
+    mandate = env.guard_client.post("/guard/mandates", json={}).json()
+    empty = env.guard_client.get(f"/guard/usage?mandate_id={mandate['mandate_id']}").json()
+    assert empty == {"mandate_id": mandate["mandate_id"], "orders_count": 0, "spent_gel": 0.0}
+
+    cart = _create_cart(env.merchant_client, "carrefour-isani", ["carrefour_milk_1"])
+    voice = env.guard_client.post(
+        "/guard/voice-intent/sign",
+        json={"cart_id": cart["cart_id"], "cart_hash": cart["cart_hash"]},
+    ).json()
+    approved = env.guard_client.post(
+        "/guard/authorize/payment",
+        json={"mandate_id": mandate["mandate_id"], "cart_id": cart["cart_id"], "voice_intent": voice},
+    ).json()
+    assert approved["decision"] == "APPROVED", approved
+
+    used = env.guard_client.get(f"/guard/usage?mandate_id={mandate['mandate_id']}").json()
+    assert used["orders_count"] == 1
+    assert used["spent_gel"] == approved["canonical_total_gel"]
