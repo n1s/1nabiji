@@ -453,12 +453,85 @@ async function sendMessage(confirmIntent) {
     checkout_mode: document.getElementById("checkoutMode").value,
     simulate_bank_error: document.getElementById("simBankErr").value,
   };
+  const r = await fetch("/agent/chat/stream", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok || !r.body) {
+    // No stream (older server, or a proxy that buffered it away): fall back to
+    // the blocking endpoint so the parent still gets an answer.
+    return await sendMessageBlocking(payload);
+  }
+  const data = await readChatStream(r, confirmIntent);
+  if (!data) return; // stream failed and reported itself
+  finishTurn(data);
+}
+
+/* Read the SSE turn. Each `stage` event is spoken immediately so the pause has
+   a shape; the final `reply` event is the same body /agent/chat returns. */
+async function readChatStream(r, confirmIntent) {
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let reply = null;
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, {stream: true});
+    // SSE frames are separated by a blank line.
+    let idx;
+    while ((idx = buf.indexOf("\n\n")) !== -1) {
+      const frame = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      const ev = /^event:\s*(.+)$/m.exec(frame);
+      const dt = /^data:\s*(.+)$/m.exec(frame);
+      if (!ev || !dt) continue;
+      let payloadObj;
+      try { payloadObj = JSON.parse(dt[1]); } catch (e) { continue; }
+      if (ev[1].trim() === "stage") {
+        // Speak the acknowledgement; do not touch the transcript for it.
+        if (payloadObj.say) speakStage(payloadObj.say);
+      } else if (ev[1].trim() === "reply") {
+        reply = payloadObj;
+      } else if (ev[1].trim() === "error") {
+        appendMsg("agent", "⚠️ " + (payloadObj.error || "stream error"));
+        return null;
+      }
+    }
+  }
+  if (!reply) {
+    appendMsg("agent", "⚠️ No reply received. Please try again.");
+    return null;
+  }
+  return reply;
+}
+
+/* A short spoken status line. Stages are progress, not answers, so they must
+   never talk over the reply: `speakReply` cancels whatever is playing, and a
+   stage that lands after the reply has started is dropped rather than allowed
+   to interrupt it. */
+async function speakStage(text) {
+  if (replySpeaking) return; // the answer is already being spoken
+  const clean = prepareSpeechText(text, lastReplyLang || "ka");
+  if (!clean) return;
+  try {
+    await speakReply(clean, lastReplyLang || "ka");
+  } catch (e) {
+    /* a missing stage is not worth breaking the turn over */
+  }
+}
+
+async function sendMessageBlocking(payload) {
   const r = await fetch("/agent/chat", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify(payload),
   });
-  const data = await r.json();
+  finishTurn(await r.json());
+}
+
+function finishTurn(data) {
   // Keep both languages (our bilingual toggle) AND upstream's language-aware
   // selection, so either UI path works.
   lastReplyKa = data.reply_ka || data.reply_en || "";
@@ -480,7 +553,8 @@ async function sendMessage(confirmIntent) {
   appendMsg("agent", lastReplyText, metaParts);
   renderBasket(data);
   refreshSolanaBadge();
-  speakReply(lastReplyText, lastReplyLang);
+  replySpeaking = true;
+  speakReply(lastReplyText, lastReplyLang).finally(() => { replySpeaking = false; });
 }
 
 /* TTS through the voice gateway: /api/voice/tts/stream (mp3 chunks) with a
@@ -495,6 +569,7 @@ function prepareSpeechText(text, targetLang) {
 }
 
 let currentAudio = null;
+let replySpeaking = false;
 async function speakReply(text, lang) {
   const targetLang = lang || "ka";
   const clean = prepareSpeechText(text, targetLang);

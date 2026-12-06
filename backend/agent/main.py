@@ -7,6 +7,7 @@ from typing import Any
 import uvicorn
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
 from agent.config import resolve_llm_profile, settings
 from agent.models import (
@@ -96,6 +97,26 @@ async def agent_configure_llm(req: AgentLLMConfigRequest) -> dict[str, Any]:
 @router.post("/agent/chat", response_model=AgentChatResponse)
 async def agent_chat(req: AgentChatRequest) -> AgentChatResponse:
     return await planner.chat(req)
+
+
+@router.post("/agent/chat/stream")
+async def agent_chat_stream(req: AgentChatRequest) -> StreamingResponse:
+    """Same turn as `/agent/chat`, streamed as server-sent events.
+
+    The parent UI calls `/agent/*` (this router), not the `/api/agent/*`
+    contract facades, so the stream lives here too — otherwise the endpoint
+    exists and the chat page still waits in silence.
+    """
+    from agent.stream import turn_events
+
+    return StreamingResponse(
+        turn_events(planner, req),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",  # Caddy/nginx must not buffer the stages
+        },
+    )
 
 
 @router.get("/agent/sessions/{session_id}")
