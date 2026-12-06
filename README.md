@@ -150,8 +150,7 @@ CLIENT_UI_DIR=./frontend uv run pytest -v
 - **`1nabiji-nsh`** (`ge.nabiji.client`) — Native Shell mobile app for the principal (limits, categories, shops, approvals with system biometric prompt, cards, wallet): [n1s/1nabiji-nsh](https://github.com/n1s/1nabiji-nsh) · [Releases](https://drive.google.com/drive/folders/1fiMA_rcPcn93HxZD828nDt2lQBZLaxqG)
 
 ### 9. Team & License
-- **Konstantin Kuzmichev** — System Architecture, Independent Guard (Ed25519 AP2, Dual-LLM Quarantine, SHA-256 Audit), Solana Devnet Rail (`x402 V2`, SPL Delegate/Revoke, 2-of-3 Multisig Escrow), LangGraph Agent & Vision Refunds
-- **n1s** — Product & Georgian E-Commerce Context, Merchant Catalog & MCP/UCP, Georgian-First Frontend UI, Voice & Telegram Biometry UX, Deployment & Demo
+- **Konstantin Kuzmichev** — Product, System Architecture, Independent Guard (Ed25519 AP2, Dual-LLM Quarantine, SHA-256 Audit), Solana Devnet Rail (`x402 V2`, SPL Delegate/Revoke, 2-of-3 Multisig Escrow), LangGraph Agent, Vision Refunds & Deployment
 - **Daniel Mikolajczyk** — Native Mobile Apps ([`1nabiji-babu`](https://github.com/n1s/1nabiji-babu) & [`1nabiji-nsh`](https://github.com/n1s/1nabiji-nsh)), Mobile UX & Client Integration
 
 **License:** MIT
@@ -299,8 +298,7 @@ CLIENT_UI_DIR=./frontend uv run pytest -v
 - **`1nabiji-nsh`** (`ge.nabiji.client`) — Native Shell მობილური აპლიკაცია ოჯახისთვის (ლიმიტები, კატეგორიები, მაღაზიები, სისტემური ბიომეტრია, ბარათები, საფულე): [n1s/1nabiji-nsh](https://github.com/n1s/1nabiji-nsh) · [Releases](https://drive.google.com/drive/folders/1fiMA_rcPcn93HxZD828nDt2lQBZLaxqG)
 
 ### 9. გუნდი და ლიცენზია
-- **Konstantin Kuzmichev** — სისტემის არქიტექტურა, დამოუკიდებელი Guard (Ed25519 AP2, Dual-LLM კარანტინი, SHA-256 აუდიტი), Solana Devnet Rail (`x402 V2`, SPL Delegate/Revoke, 2-of-3 Multisig Escrow), LangGraph აგენტი და Vision დაბრუნებები
-- **n1s** — პროდუქტი და ქართული E-Commerce კონტექსტი, მერჩანტის კატალოგი და MCP/UCP, ქართულენოვანი Frontend UI, ხმოვანი და Telegram ბიომეტრიის UX, დეპლოი და დემო
+- **Konstantin Kuzmichev** — პროდუქტი, სისტემის არქიტექტურა, დამოუკიდებელი Guard (Ed25519 AP2, Dual-LLM კარანტინი, SHA-256 აუდიტი), Solana Devnet Rail (`x402 V2`, SPL Delegate/Revoke, 2-of-3 Multisig Escrow), LangGraph აგენტი, Vision დაბრუნებები და დეპლოი
 - **Daniel Mikolajczyk** — ნატიური მობილური აპლიკაციები ([`1nabiji-babu`](https://github.com/n1s/1nabiji-babu) და [`1nabiji-nsh`](https://github.com/n1s/1nabiji-nsh)), მობილური UX და კლიენტის ინტეგრაცია
 
 **ლიცენზია:** MIT
