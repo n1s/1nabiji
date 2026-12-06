@@ -51,10 +51,39 @@ def test_elevenlabs_only_serves_both(monkeypatch) -> None:
 
 
 def test_both_configured_prefers_groq_for_stt_eleven_for_tts(monkeypatch) -> None:
+    """With no env preference, the order is groq for STT and elevenlabs for TTS.
+
+    This is the *code* default. The deployment overrides it — see
+    `test_env_example_defaults_stt_to_elevenlabs` for why.
+    """
     monkeypatch.setenv("OPENAI_API_KEY", "gsk_live_key")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_real_key")
     assert select_stt_provider().name == "groq_whisper"
     assert select_tts_provider().name == "elevenlabs"
+
+
+def test_env_example_defaults_stt_to_elevenlabs() -> None:
+    """The shipped default must not be Groq.
+
+    Groq Whisper mis-segments Georgian: "ერთი პური მინდა" comes back as
+    "ერთიპ ურიმინდა.", so "პური" (bread) becomes "ური" and matches nothing. The
+    agent then searches for a product that does not exist and places no order.
+    That is a whole failed turn, which costs far more than the ~40ms ElevenLabs
+    adds, so the template must not hand a new deployment the broken default.
+    """
+    from pathlib import Path
+
+    env_example = (Path(__file__).resolve().parents[2] / ".env.example").read_text(
+        encoding="utf-8"
+    )
+    active = [
+        line.split("=", 1)[1].strip()
+        for line in env_example.splitlines()
+        if line.startswith("VOICE_STT_PROVIDER=")
+    ]
+    assert active == ["elevenlabs"], (
+        f"VOICE_STT_PROVIDER in .env.example is {active}; Georgian STT needs elevenlabs"
+    )
 
 
 def test_per_request_override(monkeypatch) -> None:
