@@ -84,3 +84,28 @@ class TestSpokenReplySanitizer:
         assert "1nabiji" in _sanitize_spoken_reply(leak, "ka")
         assert "1nabiji" in _sanitize_spoken_reply(leak, "ru")
         assert "1nabiji" in _sanitize_spoken_reply(leak, "en")
+
+
+def test_block_message_states_the_limit_not_just_refuses() -> None:
+    """"Not allowed" without the number leaves a shopper guessing."""
+    from agent.planner import ShoppingPlannerAgent
+
+    _, en, _ = ShoppingPlannerAgent._spoken_block_reason(
+        "Blocked by Guard: max_orders_per_day_exceeded:5/5"
+    )
+    assert "5" in en and "day" in en
+
+    _, en_cap, _ = ShoppingPlannerAgent._spoken_block_reason(
+        "Blocked by Guard: daily_limit_exceeded:70.00>60.00"
+    )
+    assert "60" in en_cap
+
+
+def test_block_message_without_numbers_still_speaks() -> None:
+    from agent.planner import ShoppingPlannerAgent
+
+    ka, en, ru = ShoppingPlannerAgent._spoken_block_reason(
+        "Blocked by Guard: merchant_not_allowed:wolt_market"
+    )
+    assert all((ka, en, ru))
+    assert "not allowed" in en.lower()
