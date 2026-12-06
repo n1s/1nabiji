@@ -715,12 +715,19 @@ def test_the_daughters_phone_approves_above_the_limit_by_signature(env):
     ).json()
 
     def fresh_hitl() -> tuple[str, float]:
+        """A fresh cart each time: one cart is one request, and a refusal is
+        terminal for the request it refused."""
+        fresh_cart = _create_cart(env.merchant_client, "carrefour-isani", ["carrefour_steak_1"])
+        fresh_voice = env.guard_client.post(
+            "/guard/voice-intent/sign",
+            json={"cart_id": fresh_cart["cart_id"], "cart_hash": fresh_cart["cart_hash"]},
+        ).json()
         resp = env.guard_client.post(
             "/guard/authorize/payment",
             json={
                 "mandate_id": mandate["mandate_id"],
-                "cart_id": cart["cart_id"],
-                "voice_intent": voice,
+                "cart_id": fresh_cart["cart_id"],
+                "voice_intent": fresh_voice,
             },
         ).json()
         assert resp["decision"] == "HITL_REQUIRED", resp
@@ -782,3 +789,58 @@ def test_usage_is_the_number_the_limits_use(env):
     used = env.guard_client.get(f"/guard/usage?mandate_id={mandate['mandate_id']}").json()
     assert used["orders_count"] == 1
     assert used["spent_gel"] == approved["canonical_total_gel"]
+
+
+def test_one_cart_raises_one_request_and_pays_once(env):
+    """A double tap on "yes" — or an agent retrying — must not put three copies
+    of the same order in front of the family, and must not let one cart be paid
+    twice."""
+    mandate = env.guard_client.post(
+        "/guard/mandates", json={"daily_limit_gel": 500.0}
+    ).json()
+    cart = _create_cart(env.merchant_client, "carrefour-isani", ["carrefour_steak_1"])
+    voice = env.guard_client.post(
+        "/guard/voice-intent/sign",
+        json={"cart_id": cart["cart_id"], "cart_hash": cart["cart_hash"]},
+    ).json()
+
+    def authorize() -> dict:
+        return env.guard_client.post(
+            "/guard/authorize/payment",
+            json={"mandate_id": mandate["mandate_id"], "cart_id": cart["cart_id"], "voice_intent": voice},
+        ).json()
+
+    first = authorize()
+    again = authorize()
+    assert first["decision"] == again["decision"] == "HITL_REQUIRED"
+    assert first["hitl_request_id"] == again["hitl_request_id"], (
+        "the same cart asked twice raised two approvals"
+    )
+    pending = env.guard_client.get("/guard/hitl?status=PENDING").json()["requests"]
+    assert len([r for r in pending if r["cart_id"] == cart["cart_id"]]) == 1
+
+    from guard import proof as approval_proof
+
+    decided = env.guard_client.post(
+        f"/guard/hitl/{first['hitl_request_id']}/decide",
+        json={
+            "approve": True,
+            "decided_by": "phone:test",
+            "approval_proof": approval_proof.issue(first["hitl_request_id"], issuer="test"),
+        },
+    ).json()
+    assert decided["decision"] == "APPROVED"
+
+    # A second request for the same cart is refused before it can charge again.
+    late = authorize()
+    assert late["decision"] == "HITL_REQUIRED"
+    second = env.guard_client.post(
+        f"/guard/hitl/{late['hitl_request_id']}/decide",
+        json={
+            "approve": True,
+            "decided_by": "phone:test",
+            "approval_proof": approval_proof.issue(late["hitl_request_id"], issuer="test"),
+        },
+    ).json()
+    assert second["decision"] == "BLOCKED"
+    assert any(rule.startswith("cart_already_paid") for rule in second["blocked_rules"])

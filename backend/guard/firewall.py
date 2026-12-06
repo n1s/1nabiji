@@ -592,6 +592,37 @@ class GuardFirewall:
 
         # Rule 10: Human-in-the-Loop (HITL) when total > per_order_auto_limit_gel (40 GEL)
         if canonical_total_gel > mandate.per_order_auto_limit_gel:
+            # One cart, one request: a double tap on "yes" — or an agent that
+            # retries — used to raise a fresh HITL per attempt, so the family saw
+            # three identical cards and could approve the same purchase twice.
+            existing = self._pending_hitl_for(mandate.mandate_id, req.cart_id)
+            if existing is not None:
+                aud = self.db.append_audit(
+                    actor="guard",
+                    action="authorize_payment",
+                    decision="HITL_REQUIRED",
+                    details={
+                        "mandate_id": mandate.mandate_id,
+                        "cart_id": req.cart_id,
+                        "hitl_request_id": existing,
+                        "reused": True,
+                    },
+                )
+                return PaymentAuthorizeResponse(
+                    decision="HITL_REQUIRED",
+                    reason=(
+                        f"Order total {canonical_total_gel:.2f} GEL exceeds auto-limit "
+                        f"{mandate.per_order_auto_limit_gel:.2f} GEL — family approval required"
+                    ),
+                    blocked_rules=[],
+                    llm_verdict=llm_verdict,
+                    fx_quote=fx_quote,
+                    canonical_total_gel=canonical_total_gel,
+                    daily_spent_before_gel=spent_before,
+                    daily_orders_before=orders_before,
+                    hitl_request_id=existing,
+                    audit_hash=aud["entry_hash"],
+                )
             hitl_id = f"hitl_{uuid.uuid4().hex[:12]}"
             self.db.save_hitl_request(
                 hitl_id=hitl_id,
@@ -679,12 +710,49 @@ class GuardFirewall:
     # ------------------------------------------------------------------
     # 5. Family Cabinet HITL Approval (> 40 GEL)
     # ------------------------------------------------------------------
+    def _pending_hitl_for(self, mandate_id: str, cart_id: str) -> str | None:
+        """The request this cart is already waiting on, if any."""
+        for row in self.db.list_hitl_requests(status="PENDING", limit=200):
+            if str(row.get("cart_id")) == cart_id and str(row.get("mandate_id")) == mandate_id:
+                return str(row.get("hitl_id"))
+        return None
+
+    def _cart_already_paid(self, cart_id: str) -> str | None:
+        """The request that approved this cart, if one already did.
+
+        Two approvals of one cart is two payments: the token was issued and spent
+        the first time, and a duplicate request left pending behind it is exactly
+        how a cart gets paid twice.
+        """
+        for row in self.db.list_hitl_requests(status="APPROVED", limit=200):
+            if str(row.get("cart_id")) == cart_id:
+                return str(row.get("hitl_id"))
+        return None
+
     async def decide_hitl(
         self, hitl_id: str, req: HITLDecisionRequest
     ) -> PaymentAuthorizeResponse:
         row = self.db.get_hitl_request(hitl_id)
         if not row:
             raise KeyError(f"HITL request '{hitl_id}' not found")
+        already = self._cart_already_paid(str(row.get("cart_id")))
+        if already is not None and req.approve:
+            self.db.update_hitl_decision(hitl_id, "BLOCKED_DUPLICATE", req.decided_by, "Cart already paid", None)
+            aud = self.db.append_audit(
+                actor=req.decided_by,
+                action="hitl_decision",
+                decision="BLOCKED",
+                details={"hitl_id": hitl_id, "cart_id": row.get("cart_id"), "reason": f"cart_already_paid:{already}"},
+            )
+            llm_verdict = await self.llm.inspect(GuardLLMInspectRequest(items=[]))
+            return PaymentAuthorizeResponse(
+                decision="BLOCKED",
+                reason="This cart has already been paid once — a second approval would charge twice.",
+                blocked_rules=[f"cart_already_paid:{already}"],
+                llm_verdict=llm_verdict,
+                hitl_request_id=hitl_id,
+                audit_hash=aud["entry_hash"],
+            )
         if row["status"] != "PENDING":
             raise ValueError(f"HITL request '{hitl_id}' already decided: {row['status']}")
 
