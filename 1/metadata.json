@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.13.4",
+  "checkpoint_id": "01M95NCX48WXMAG1BXFQAA8S1M",
+  "session_id": "01a24b3b-26ae-70e4-8683-4e826eb7e23c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-06T12:31:27.389388567Z",
+  "branch": "feat/clef-decisions",
+  "checkpoints_count": 5,
+  "save_step_count": 2,
+  "files_touched": [
+    ".env.example",
+    "backend/agent/config.py",
+    "backend/agent/quarantine.py",
+    "backend/guard/config.py",
+    "backend/guard/llm_guard.py",
+    "contracts/app_contracts/clef.py",
+    "tests/unit/test_clef_decisions.py"
+  ],
+  "agent": "Pi",
+  "model": "deepseek-v4.1-flash-sg",
+  "turn_id": "ffe0ca953d9c",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 56705,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5545600,
+    "output_tokens": 39172,
+    "api_call_count": 110
+  },
+  "session_token_usage": {
+    "input_tokens": 56705,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5545600,
+    "output_tokens": 39172,
+    "api_call_count": 110
+  },
+  "redaction": {
+    "replacements": 37,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 36,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 5
+  }
+}

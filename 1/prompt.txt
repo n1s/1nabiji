@@ -1,0 +1,17 @@
+use cf and show me classifier API llm I can use
+
+---
+
+use cf and show me classifier API llm I can use
+
+---
+
+add clef where its feasable the rest keep with groq as it was. can we shard clef flash to make it cheaper?
+
+---
+
+continue
+
+---
+
+can you confirm this is good idea? maybe remember commit so we can roll back
