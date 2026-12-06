@@ -432,8 +432,9 @@ def test_concise_voice_readback_strips_barcodes_and_formats_measures():
     ka, en = ShoppingPlannerAgent._format_readback(basket)
     assert "4860111950016" not in ka and "Rustaveli" not in ka
     assert "4860111950016" not in en and "Rustaveli" not in en
-    assert ka == "Carrefour Mtatsminda: ბებოს ლავაში პური 400გ x1 — 2.55 ₾, მიტანა 2.99 ₾. დავადასტურო?"
-    assert en == "Carrefour Mtatsminda: Grandma's lavash bread 400g x1 — 2.55 GEL, delivery 2.99 GEL. Approve?"
+    # The shop's name is deliberately absent: she is ordering, not comparing.
+    assert ka == "ბებოს ლავაში პური 400გ x1 — 2.55 ₾, მიტანა 2.99 ₾. დავადასტურო?"
+    assert en == "Grandma's lavash bread 400g x1 — 2.55 GEL, delivery 2.99 GEL. Approve?"
 
 
 def test_black_bread_modifier_and_pending_basket_reset(monolith_client: TestClient):
@@ -504,7 +505,10 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
     assert d1["graph_nodes"] == ["fetch_and_quarantine", "planner_reason"]
     assert "Carrefour Isani" in d1["price_comparison_ka"]
     assert "იაფია" in d1["price_comparison_ka"]
-    assert "Carrefour Isani" in d1["reply_ka"]
+    # The readback names the food and the money, not the shop; the price
+    # comparison above is where the shop belongs.
+    assert "Carrefour Isani" not in d1["reply_ka"]
+    assert "დავადასტურო" in d1["reply_ka"]
 
     # Turn 2 "დიახ" -> LangGraph policy_submit -> APPROVED & Paid
     c2 = monolith_client.post(

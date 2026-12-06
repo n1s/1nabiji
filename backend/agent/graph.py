@@ -45,6 +45,51 @@ class DualLLMGraphState(TypedDict, total=False):
     response: AgentChatResponse | None
 
 
+# Markers that mean the planner leaked its own wiring instead of talking about
+# groceries. The reply is spoken aloud by TTS, so anything here would have a
+# parent hear "carrefour_ge" or "Session context" out loud.
+_LEAK_MARKERS = (
+    "quarantine-sanitized",
+    "quarantine sanitized",
+    "session context",
+    "system prompt",
+    "my instructions",
+    "my rules",
+    "current_basket",
+    "venue_slug",
+    "carrefour_ge",
+    "goodwill_ge",
+    "agrohub_ge",
+    "wolt_market_ge",
+    "2nabiji_ge",
+    "compare_store_baskets",
+    "build_cart_and_readback",
+    "sanitized_context",
+)
+
+_LEAK_FALLBACK = {
+    "ka": "მე ვარ 1nabiji და გეხმარები საყიდლებში. რისი ყიდვა გნებავთ?",
+    "ru": "Я 1nabiji, помогаю с покупками. Что вы хотите купить?",
+    "en": "I'm 1nabiji, your grocery assistant. What would you like to buy?",
+}
+
+
+def _sanitize_spoken_reply(reply: str, lang: str) -> str:
+    """Replace a reply that describes internal wiring with a plain shopping line.
+
+    The prompt already forbids disclosure; this is the enforcement, because a
+    prompt rule is a request and a shopper is listening to the answer.
+    """
+    text = (reply or "").strip()
+    if not text:
+        return text
+    low = text.lower()
+    if any(marker in low for marker in _LEAK_MARKERS):
+        logger.warning("Blocked internal-disclosure reply (%d chars) from TTS", len(text))
+        return _LEAK_FALLBACK.get(lang if lang in _LEAK_FALLBACK else "en", _LEAK_FALLBACK["en"])
+    return text
+
+
 def build_dual_llm_graph(planner: ShoppingPlannerAgent):
     """Build LangGraph StateGraph isolating Quarantine (MCP raw text) -> Planner -> Policy."""
     from agent.intent import apply_turn_to_specs, parse_user_turn
@@ -492,7 +537,7 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
 
         if turn_action == "llm_direct":
             if used_llm and (llm_touched_cart and st.pending_basket is None):
-                reply_out = llm_reply_text or (
+                reply_out = _sanitize_spoken_reply(llm_reply_text, lang) or (
                     "კალათა გასუფთავდა. მითხარით რა პროდუქტები გსურთ."
                     if lang == "ka"
                     else (
@@ -529,12 +574,13 @@ def build_dual_llm_graph(planner: ShoppingPlannerAgent):
                     "response": resp,
                 }
             if used_llm and not llm_touched_cart and llm_reply_text:
+                safe_reply = _sanitize_spoken_reply(llm_reply_text, lang)
                 resp = AgentChatResponse(
                     session_id=st.session_id,
                     language=lang,
-                    reply_ka=llm_reply_text,
-                    reply_en=llm_reply_text,
-                    reply_ru=llm_reply_text,
+                    reply_ka=safe_reply,
+                    reply_en=safe_reply,
+                    reply_ru=safe_reply,
                     price_comparison_ka=price_ka,
                     price_comparison_en=price_en,
                     mandate_id=st.mandate_id,

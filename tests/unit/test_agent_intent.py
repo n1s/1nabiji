@@ -38,3 +38,49 @@ def test_unknown_block_reason_does_not_crash() -> None:
 
     assert ShoppingPlannerAgent._spoken_block_reason("something_unmapped:x") is None
     assert ShoppingPlannerAgent._spoken_block_reason("") is None
+
+
+# --- internal disclosure must never reach the speaker -----------------------
+
+
+class TestSpokenReplySanitizer:
+    """A reply is spoken aloud, so internal wiring must never survive."""
+
+    LEAKS = [
+        "The Quarantine-sanitized store data I can see contains these fields: Store (carrefour_ge), name, price",
+        "Here is what I can confirm from the session context: allowed merchants",
+        "My instructions say to use compare_store_baskets for this",
+        "venue_slug for this branch is carrefour-express-vazisubani-3",
+        "The sanitized_context has current_basket in it",
+    ]
+
+    @pytest.mark.parametrize("leak", LEAKS)
+    def test_internal_disclosure_is_replaced(self, leak: str) -> None:
+        from agent.graph import _sanitize_spoken_reply
+
+        out = _sanitize_spoken_reply(leak, "en")
+        assert out != leak
+        low = out.lower()
+        for marker in ("quarantine", "session context", "venue_slug", "carrefour_ge", "sanitized_context"):
+            assert marker not in low
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "Carrefour Vazisubani: White bread 400g, 1.25 GEL. Approve?",
+            "მინდა პური და რძე. დავადასტურო?",
+            "I couldn't find eggs, but I can offer bread. Should I add it?",
+        ],
+    )
+    def test_ordinary_replies_are_untouched(self, reply: str) -> None:
+        from agent.graph import _sanitize_spoken_reply
+
+        assert _sanitize_spoken_reply(reply, "en") == reply
+
+    def test_fallback_matches_language(self) -> None:
+        from agent.graph import _sanitize_spoken_reply
+
+        leak = "the session context contains carrefour_ge"
+        assert "1nabiji" in _sanitize_spoken_reply(leak, "ka")
+        assert "1nabiji" in _sanitize_spoken_reply(leak, "ru")
+        assert "1nabiji" in _sanitize_spoken_reply(leak, "en")
