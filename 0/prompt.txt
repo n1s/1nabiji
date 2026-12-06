@@ -1,0 +1,9 @@
+try again
+
+---
+
+ok do 2
+
+---
+
+ok do  Alternatively, switch chat.html to the SSE endpoint — still unshipped — which does not make the answer faster but removes the silence.
