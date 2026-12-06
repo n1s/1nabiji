@@ -1,0 +1,6 @@
+copy this key from details I gave to .env 
+we deploy from master how we gonna test from this branch?
+
+---
+
+add it with gh to gh actions secrets
