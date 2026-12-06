@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Deploy to a1 (dev.heybatumi.com). No Docker, no build step.
 #
-# SOURCE OF TRUTH: `origin/main` is the deploy branch. This script does NOT
+# SOURCE OF TRUTH: `origin/master` is the deploy branch. This script does NOT
 # ship whatever happens to be in your working tree — it exports the exact
-# origin/main commit, so "what is live" and "what is on main" cannot drift.
+# origin/master commit, so "what is live" and "what is on main" cannot drift.
 #
 # Lesson encoded here: an ad-hoc rsync with a hand-typed path list silently
 # skipped backend/guard/ twice, which made two fixes appear not to work. The
 # deploy therefore VERIFIES that the server imports the split layout before it
 # reports success.
 #
-#   ./scripts/deploy.sh              # deploy origin/main
+#   ./scripts/deploy.sh              # deploy origin/master
 #   ./scripts/deploy.sh --from-worktree   # deploy uncommitted work (dev only)
 set -euo pipefail
 
@@ -25,10 +25,10 @@ if [ "$FROM_WORKTREE" -eq 1 ]; then
   echo "==> deploying WORKING TREE (not main) — for iteration only"
   SRC="$ROOT"
 else
-  git fetch origin main --quiet
+  git fetch origin master --quiet
   SRC="$(mktemp -d)"
-  echo "==> exporting origin/main ($(git rev-parse --short origin/main))"
-  git archive origin/main | tar -x -C "$SRC"
+  echo "==> exporting origin/master ($(git rev-parse --short origin/master))"
+  git archive origin/master | tar -x -C "$SRC"
 fi
 
 echo "==> syncing $SRC -> $HOST:$DEST"
