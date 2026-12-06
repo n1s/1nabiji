@@ -767,6 +767,56 @@ class ShoppingPlannerAgent:
 
         return True
 
+    # What the shop calls a category, said in a sentence a parent can act on.
+    _CATEGORY_LABELS: dict[str, dict[str, str]] = {
+        "alcohol": {"ka": "ალკოჰოლი", "en": "alcohol", "ru": "алкоголь"},
+        "tobacco": {"ka": "თამბაქო", "en": "tobacco", "ru": "табак"},
+        "gift_card": {"ka": "სასაჩუქრე ბარათი", "en": "gift cards", "ru": "подарочные карты"},
+    }
+
+    async def _refused_categories(
+        self, st: AgentSessionState, req: AgentChatRequest
+    ) -> tuple[set[str], set[str]]:
+        """The categories the family refuses, and the ones it allows among.
+
+        Read from the mandate rather than assumed, because a basket that can never
+        be paid for is not an answer: the guard refuses it only after the parent
+        has already said yes. An unreachable mandate means no filter here — the
+        guard still decides at payment, so this is a courtesy, not the lock.
+        """
+        try:
+            mandate_id = await self._ensure_mandate(st, req.preferred_rail)
+            mandate = await self.clients.get_mandate(mandate_id) or {}
+        except Exception as exc:  # noqa: BLE001 - never break a turn over a label
+            logger.warning("mandate categories unavailable: %s", exc)
+            return set(), set()
+        blocked = {str(c).strip().lower() for c in (mandate.get("categories_blocked") or [])}
+        allowed = {str(c).strip().lower() for c in (mandate.get("categories_allowed") or [])}
+        return blocked, allowed
+
+    @classmethod
+    def _category_refused(cls, category: str, blocked: set[str], allowed: set[str]) -> bool:
+        """A product the mandate will not pay for: an empty category is unknown
+        rather than refused, and an allowlist refuses everything outside it."""
+        cat = (category or "").strip().lower()
+        if cat == "":
+            return False
+        if cat in blocked:
+            return True
+        return bool(allowed) and cat not in allowed
+
+    @classmethod
+    def _refusal_text(cls, categories: list[str], language: str) -> str:
+        """"I cannot buy this" in her language, naming what and who decided."""
+        names = ", ".join(
+            (cls._CATEGORY_LABELS.get(c) or {}).get(language, c) for c in sorted(categories)
+        )
+        if language == "en":
+            return f"I cannot buy this: {names}. The family does not allow it."
+        if language == "ru":
+            return f"Я не могу это купить: {names}. Семья это не разрешает."
+        return f"ამას ვერ ვიყიდი: {names}. ოჯახის წესით დაბლოკილია."
+
     async def _run_tool(
         self,
         name: str,
@@ -907,6 +957,30 @@ class ShoppingPlannerAgent:
                         f"Merchant '{req_merchant}' is not in mandate-allowed canonical stores "
                         f"{list(ALLOWED_CANONICAL_MERCHANTS)}."
                     )
+                }
+
+            blocked, allowed = await self._refused_categories(st, req)
+            refused = sorted(
+                {
+                    (product.category or "").strip().lower()
+                    for item in clean_items
+                    for product in (st.last_safe_products.get(item["item_id"]),)
+                    if product is not None
+                    and self._category_refused(product.category, blocked, allowed)
+                }
+            )
+            if refused:
+                # Nothing is bought here. Half a basket would be worse than none:
+                # she would not know what the shop quietly left out, and the guard
+                # would refuse to pay for it anyway.
+                st.pending_basket = None
+                st.active_specs = []
+                st.preferred_merchant = None
+                return {
+                    "error": "blocked_category",
+                    "categories": refused,
+                    "message_ka": self._refusal_text(refused, "ka"),
+                    "message_en": self._refusal_text(refused, "en"),
                 }
 
             try:
@@ -1228,7 +1302,8 @@ class ShoppingPlannerAgent:
             quarantine_events,
         )
         if cart_out.get("error"):
-            return None, substitutions
+            # A refusal is an answer, not a failure: the caller says why in words.
+            return (cart_out if cart_out.get("error") == "blocked_category" else None), substitutions
         tool_trace.append({"tool": "mcp:ucp_create_cart", "cart_id": cart_out["cart_id"]})
         return cart_out, substitutions
 
@@ -1383,6 +1458,22 @@ class ShoppingPlannerAgent:
             tool_trace=tool_trace,
         )
         if not cart_out or st.pending_basket is None:
+            if cart_out and cart_out.get("error") == "blocked_category":
+                refused = list(cart_out.get("categories") or [])
+                return AgentChatResponse(
+                    session_id=st.session_id,
+                    language=lang,
+                    reply_ka=self._refusal_text(refused, "ka"),
+                    reply_en=self._refusal_text(refused, "en"),
+                    reply_ru=self._refusal_text(refused, "ru"),
+                    mandate_id=st.mandate_id,
+                    awaiting_confirmation=False,
+                    quarantine_flagged_count=len(quarantine_events),
+                    quarantine_events=quarantine_events,
+                    tool_trace=tool_trace,
+                    used_llm=False,
+                    model="deterministic-planner",
+                )
             if quarantine_events:
                 ka = (
                     "🛡️ კარანტინის ფენამ (Quarantine LLM) აღმოაჩინა საეჭვო ინსტრუქცია პროდუქტის აღწერაში "

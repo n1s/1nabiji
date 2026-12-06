@@ -579,8 +579,15 @@ def test_prd_acceptance_criteria_and_vision_refund(monolith_client: TestClient):
         },
     )
     assert alc.status_code == 200
-    assert alc.json()["policy_decision"] == "BLOCKED"
-    assert "blocked_category:alcohol" in (alc.json()["reason"] or "")
+    # The agent refuses a blocked category before a cart exists, so there is
+    # nothing for the Guard to authorize; if a cart is built anyway the Guard
+    # blocks it. Either way nothing is bought: no basket, no order, no payment.
+    body = alc.json()
+    assert body["policy_decision"] in (None, "BLOCKED")
+    if body["policy_decision"] == "BLOCKED":
+        assert "blocked_category:alcohol" in (body["reason"] or "")
+    assert body.get("basket") is None
+    assert body.get("order_id") is None
 
     # 5a. Bank Decline returns clear Georgian message
     dec = monolith_client.post(
