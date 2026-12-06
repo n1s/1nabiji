@@ -1,0 +1,20 @@
+record sample georgian order like: erti puri minda. in GE languague. using elevenlabs
+put it in /tmp
+then test the backend end to end with this recording and tell me table with performance what is the slowest
+
+---
+
+switch and test
+
+---
+
+debug the coode and what is happening there that its so slow
+chat turn 1 — LLM planner
+
+---
+
+any of this fixes the speed?
+
+---
+
+disable wolt use only cache data
