@@ -146,11 +146,13 @@ CLIENT_UI_DIR=./frontend uv run pytest -v
 - **Next:** Real phone (SIP) integration, passkey/native family approval, official merchant APIs, transcript retention policy.
 
 ### 8. Native Client Apps
+- **`1nabiji-babu`** — Native Shell mobile voice app for the senior parent (one-tap Georgian microphone, voice readback, basket confirmation): [n1s/1nabiji-babu](https://github.com/n1s/1nabiji-babu)
 - **`1nabiji-nsh`** (`ge.nabiji.client`) — Native Shell mobile app for the principal (limits, categories, shops, approvals with system biometric prompt, cards, wallet): [n1s/1nabiji-nsh](https://github.com/n1s/1nabiji-nsh) · [Releases](https://drive.google.com/drive/folders/1fiMA_rcPcn93HxZD828nDt2lQBZLaxqG)
 
 ### 9. Team & License
 - **Konstantin Kuzmichev** — System Architecture, Independent Guard (Ed25519 AP2, Dual-LLM Quarantine, SHA-256 Audit), Solana Devnet Rail (`x402 V2`, SPL Delegate/Revoke, 2-of-3 Multisig Escrow), LangGraph Agent & Vision Refunds
 - **n1s** — Product & Georgian E-Commerce Context, Merchant Catalog & MCP/UCP, Georgian-First Frontend UI, Voice & Telegram Biometry UX, Deployment & Demo
+- **Daniel Mikolajczyk** — Native Mobile Apps ([`1nabiji-babu`](https://github.com/n1s/1nabiji-babu) & [`1nabiji-nsh`](https://github.com/n1s/1nabiji-nsh)), Mobile UX & Client Integration
 
 **License:** MIT
 
@@ -292,11 +294,13 @@ CLIENT_UI_DIR=./frontend uv run pytest -v
 - **დასრულებულია:** ქართული ხმოვანი STT + ElevenLabs TTS, მანდატების რედაქტირება, ბიომეტრიული დადასტურება, Telegram არხი, Solana Devnet x402 + 2-of-3 Multisig Escrow, Vision ფოტო-დაბრუნება.
 - **შემდეგი ნაბიჯები:** რეალური სატელეფონო (SIP) ინტეგრაცია, ოფიციალური მაღაზიების API-ები, ტრანსკრიპტების შენახვის პოლიტიკა.
 
-### 8. ნატიური მობილური აპლიკაცია
+### 8. ნატიური მობილური აპლიკაციები
+- **`1nabiji-babu`** — Native Shell ხმოვანი მობილური აპლიკაცია მშობლისთვის (ერთი ღილაკი ქართული ხმისთვის, კალათის ხმოვანი წაკითხვა და დადასტურება): [n1s/1nabiji-babu](https://github.com/n1s/1nabiji-babu)
 - **`1nabiji-nsh`** (`ge.nabiji.client`) — Native Shell მობილური აპლიკაცია ოჯახისთვის (ლიმიტები, კატეგორიები, მაღაზიები, სისტემური ბიომეტრია, ბარათები, საფულე): [n1s/1nabiji-nsh](https://github.com/n1s/1nabiji-nsh) · [Releases](https://drive.google.com/drive/folders/1fiMA_rcPcn93HxZD828nDt2lQBZLaxqG)
 
 ### 9. გუნდი და ლიცენზია
 - **Konstantin Kuzmichev** — სისტემის არქიტექტურა, დამოუკიდებელი Guard (Ed25519 AP2, Dual-LLM კარანტინი, SHA-256 აუდიტი), Solana Devnet Rail (`x402 V2`, SPL Delegate/Revoke, 2-of-3 Multisig Escrow), LangGraph აგენტი და Vision დაბრუნებები
 - **n1s** — პროდუქტი და ქართული E-Commerce კონტექსტი, მერჩანტის კატალოგი და MCP/UCP, ქართულენოვანი Frontend UI, ხმოვანი და Telegram ბიომეტრიის UX, დეპლოი და დემო
+- **Daniel Mikolajczyk** — ნატიური მობილური აპლიკაციები ([`1nabiji-babu`](https://github.com/n1s/1nabiji-babu) და [`1nabiji-nsh`](https://github.com/n1s/1nabiji-nsh)), მობილური UX და კლიენტის ინტეგრაცია
 
 **ლიცენზია:** MIT
