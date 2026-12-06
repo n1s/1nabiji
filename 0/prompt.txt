@@ -1,0 +1,3 @@
+ok do carts in mem
+and then 
+Default branch is now main but we continue to master. yes do streaming
