@@ -1,0 +1,5 @@
+use this for api and endpoint
+ ├── endpoint → https://clef.n1s.workers.dev (worker clef)
+ ├── key → ~/.pi/agent/auth.json → .clef.key
+ ├── pi provider → ~/.pi/agent/extensions/clef.ts (global)
+ └── source → ~/git/classifier-worker (cf deploy)
