@@ -271,9 +271,13 @@ See the GAIA 2026 submission.
 ## 15. Client apps
 
 Two Android clients talk to this backend over its documented routes, with
-`family:<password>` as HTTP Basic. Both are Native Shell (TSX) apps; all rules
-and payments stay here, so a client only renders what the guard answered and
-posts what the family decided.
+`family:<password>` as HTTP Basic. **`https://dev.heybatumi.com` is their
+default server**, built into each app's `src/state/store.ts`: a fresh install
+needs only the guard's password, typed in Settings and kept on the device — never
+in a client repository. The address is a setting too, for a phone pointed at
+another deployment. Both are Native Shell (TSX) apps; all rules and payments
+stay here, so a client only renders what the guard answered and posts what the
+family decided.
 
 | app | who uses it | repo | releases |
 |---|---|---|---|
