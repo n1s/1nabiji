@@ -79,21 +79,6 @@ tests/              # unit + red-team + stage suites
 scripts/deploy.sh   # the only deploy path (ships origin/master)
 ```
 
-### The two Android clients live elsewhere
-
-Neither client is in this repository; each is a whole Native Shell project with
-its own history, tags and release folder:
-
-| Repository | Package | For |
-|---|---|---|
-| [`n1s/1nabiji-nsh`](https://github.com/n1s/1nabiji-nsh) | `ge.nabiji.client` | the daughter's control surface: limits, blocked categories, shops, history, biometric approval |
-| `1nabiji-babu` (local, not yet published) | `ge.nabiji.babu` | her mother's one-button voice app: press, speak Georgian, hear the answer |
-
-They talk to this backend only through HTTP (`/guard/*`, `/payment/*`,
-`/wolt/venues`, `/solana/*`) and hold no business rules: the guard decides, the
-app shows the Georgian reason it gave. A client never sees a card number — the
-card record is a mask and an expiry.
-
 ## 4. Mandates and human control
 
 The family member creates a signed, AP2-style mandate, for example:
@@ -270,19 +255,23 @@ See the GAIA 2026 submission.
 
 ## 15. Client apps
 
-Two Android clients talk to this backend over its documented routes, with
-`family:<password>` as HTTP Basic. **`https://dev.heybatumi.com` is their
-default server**, built into each app's `src/state/store.ts`: a fresh install
-needs only the guard's password, typed in Settings and kept on the device — never
-in a client repository. The address is a setting too, for a phone pointed at
-another deployment. Both are Native Shell (TSX) apps; all rules and payments
-stay here, so a client only renders what the guard answered and posts what the
-family decided.
+Neither client lives in this repository. Each is a whole Native Shell (TSX)
+project with its own history, tags and release folder, and they talk to this
+backend only through its documented routes, with `family:<password>` as HTTP
+Basic:
 
-| app | who uses it | repo | releases |
-|---|---|---|---|
-| `1nabiji-nsh` | the principal (the daughter): limits, categories, shops, approvals with the system biometric prompt, cards, wallet | `~/git/1nabiji-nsh` | [folder](https://drive.google.com/drive/folders/1fiMA_rcPcn93HxZD828nDt2lQBZLaxqG) |
-| `1nabiji-babu` | the parent (granny): Georgian voice chat with the agent | `~/git/1nabiji-babu` | [folder](https://drive.google.com/drive/folders/1BKxQT3HCVTEtZnCusIRyg3i096OM5I5S) |
+| app | package | who uses it | repository | releases |
+|---|---|---|---|---|
+| `1nabiji-nsh` | `ge.nabiji.client` | the principal (the daughter): limits, categories, shops, approvals with the system biometric prompt, cards, wallet | [`n1s/1nabiji-nsh`](https://github.com/n1s/1nabiji-nsh) | [folder](https://drive.google.com/drive/folders/1fiMA_rcPcn93HxZD828nDt2lQBZLaxqG) |
+| `1nabiji-babu` | `ge.nabiji.babu` | the parent (granny): Georgian voice chat with the agent, one button | [`n1s/1nabiji-babu`](https://github.com/n1s/1nabiji-babu) | [folder](https://drive.google.com/drive/folders/1BKxQT3HCVTEtZnCusIRyg3i096OM5I5S) |
+
+**`https://dev.heybatumi.com` is their default server**, built into each app's
+`src/state/store.ts`: a fresh install needs only the guard's password, typed in
+Settings and kept on the device — never in a client repository. The address is a
+setting too, for a phone pointed at another deployment. Both hold no business
+rules: the guard decides, and a client renders the Georgian reason it gave and
+posts what the family decided. A client never sees a card number — the card
+record is a mask and an expiry.
 
 Routes a client reads: `GET /guard/mandates?limit=1` (newest first — the
 client's way back to the active mandate without a cached id), `GET /guard/hitl`,
