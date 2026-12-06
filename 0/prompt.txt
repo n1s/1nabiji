@@ -1,0 +1,115 @@
+give me fresh bench results
+
+---
+
+does it significantly improves the speed? or we revert?
+
+---
+
+mayb here @~/Downloads/env
+
+---
+
+do it C
+
+---
+
+give me realistic answer is it really improves performance?
+
+---
+
+what do you think of this?
+The 38 % is not a matcher problem
+
+ I evaluated the existing deterministic matcher over 24 realistic Georgian/English grocery
+ queries:
+
+ ```
+   Top-1 correct: 9/24 = 38 %
+   Per-query latency: median 2.1 ms  max 9.3 ms
+ ```
+
+ But look at why it misses:
+
+ ┌──────────────────┬────────────┬──────────────────┐
+ │ Query            │ Result     │ Items in catalog │
+ ├──────────────────┼────────────┼──────────────────┤
+ │ ვაშლი (apple)    │ NOTHING    │ 0                │
+ ├──────────────────┼────────────┼──────────────────┤
+ │ კიტრი (cucumber) │ NOTHING    │ 0                │
+ ├──────────────────┼────────────┼──────────────────┤
+ │ ხახვი (onion)    │ NOTHING    │ 0                │
+ ├──────────────────┼────────────┼──────────────────┤
+ │ ბრინჯი (rice)    │ NOTHING    │ 0                │
+ ├──────────────────┼────────────┼──────────────────┤
+ │ თევზი (fish)     │ NOTHING    │ 0                │
+ ├──────────────────┼────────────┼──────────────────┤
+ │ ჩაი (tea)        │ NOTHING    │ 0                │
+ ├──────────────────┼────────────┼──────────────────┤
+ │ შაქარი (sugar)   │ wrong item │ 7                │
+ └──────────────────┴────────────┴──────────────────┘
+
+  Cause: the catalog does not contain them. The deployed cache.json has 531 items and only
+ 2 cached search keys — not the 8030 items / 113 keys I measured earlier. The cache was
+ replaced by a deploy (rsync --delete, and cache.json is excluded, so it fell back to
+ whatever shipped). No classifier can select a product that isn't there.
+
+ The two genuine matching errors are real but rare: შაქარი (sugar) → Ritter Sport chocolate,
+ ზეთი (oil) → butter. Both are synonym-expansion collisions in GROCERY_SYNONYMS.
+
+ Why a classifier doesn't pay here
+
+ ┌──────────────────────┬──────────────────────────────┬───────────────────────────────────┐
+ │                      │ Deterministic matcher        │ Small classifier                  │
+ ├──────────────────────┼──────────────────────────────┼───────────────────────────────────┤
+ │ Latency              │ 2.1 ms median                │ 10–40 ms (CPU), +500 ms (first    │
+ │                      │                              │ model load)                       │
+ ├──────────────────────┼──────────────────────────────┼───────────────────────────────────┤
+ │ Turn cost            │ 2.1 ms of a 4370 ms turn =   │ 10× worse                         │
+ │                      │ 0.05 %                       │                                   │
+ ├──────────────────────┼──────────────────────────────┼───────────────────────────────────┤
+ │ Fixes the actual     │ no — data is missing         │ no — data is missing              │
+ │ failure              │                              │                                   │
+ └──────────────────────┴──────────────────────────────┴───────────────────────────────────┘
+
+ The matcher is 0.05 % of the turn. Even making it infinitely fast buys nothing. The turn is
+ 4.37 s, of which quarantine LLM is 1.34 s and provider tail is the rest.
+
+ What would pay
+
+ Ranked by measured impact:
+
+ 1. Re-populate the cache (biggest, free). 531 items → 8 000+, 2 keys → 113. Restores the
+    catalog the demo is supposed to have. WOLT_OFFLINE=1 means nothing new can arrive until
+    someone runs the seeder with Wolt live.
+ 2. Batch the 5 quarantine calls into 1 — 1.34 s → ~0.3 s, turn ~4.4 s → ~3.0 s.
+ 3. Fix the 2 synonym collisions — correctness, ~0 ms cost.
+
+ A classifier is the right tool if you later want semantic matching ("something for
+ breakfast" → bread, eggs, cheese) — that is a product feature, not a speed fix, and it
+ needs a real catalog first.
+
+  Decision
+
+  Decision: re-seed the catalog, then batch quarantine — or skip straight to batching? I'd
+ re-seed first: 38 % top-1 accuracy means the demo cannot answer half of what a parent asks,
+ and that is a correctness failure that dwarfs any latency win.
+
+ Needs you: re-seeding needs live Wolt (WOLT_OFFLINE=0 temporarily) and a window where the
+ demo isn't running. That is a production change to the running service — say the word and
+ I'll do it with a backup of the current cache.json, or leave the cache alone if you prefer
+ the deterministic 531-item set for the judges.
+
+  Undo: nothing to undo — measurement only, no code changed.
+
+---
+
+why reseed?
+
+---
+
+ok we keep this or revert?
+
+---
+
+ok commit c and bring back pre clef classifiers to old working on prod master branch
