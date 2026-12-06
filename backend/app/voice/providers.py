@@ -305,10 +305,22 @@ def _all_providers() -> dict[str, Any]:
     return {"elevenlabs": ElevenLabsProvider(), "groq_whisper": GroqWhisperProvider()}
 
 
+def _resolve_want(preferred: str, env_var: str) -> str:
+    """Which engine was asked for: the request, else the env, else `auto`.
+
+    `"auto"` means "no explicit request" — treating it as a real choice made the
+    env var unreachable, because the HTTP layer always sends `provider=auto`.
+    """
+    requested = (preferred or "").strip().lower()
+    if requested in ("", "auto"):
+        requested = os.getenv(env_var, "auto").strip().lower()
+    return requested or "auto"
+
+
 def select_stt_provider(preferred: str = "") -> Any | None:
     """Resolve an STT provider. `preferred` comes from the request or env."""
     providers = _all_providers()
-    want = (preferred or os.getenv("VOICE_STT_PROVIDER", "auto")).strip().lower()
+    want = _resolve_want(preferred, "VOICE_STT_PROVIDER")
     if want in ("none", "off"):
         return None
     if want not in ("", "auto"):
@@ -325,7 +337,7 @@ def select_stt_provider(preferred: str = "") -> Any | None:
 
 def select_tts_provider(preferred: str = "") -> Any | None:
     providers = _all_providers()
-    want = (preferred or os.getenv("VOICE_TTS_PROVIDER", "auto")).strip().lower()
+    want = _resolve_want(preferred, "VOICE_TTS_PROVIDER")
     if want in ("none", "off"):
         return None
     if want not in ("", "auto"):

@@ -71,6 +71,20 @@ def test_env_override_beats_default_order(monkeypatch) -> None:
     assert select_stt_provider().name == "elevenlabs"
 
 
+def test_env_override_applies_to_the_auto_request(monkeypatch) -> None:
+    """`provider=auto` is what every HTTP call sends, so it must mean "defer to
+    env", not "pick the default order". Treating `auto` as an explicit choice
+    made VOICE_STT_PROVIDER unreachable through the API."""
+    monkeypatch.setenv("OPENAI_API_KEY", "gsk_live_key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_real_key")
+    monkeypatch.setenv("VOICE_STT_PROVIDER", "elevenlabs")
+    monkeypatch.setenv("VOICE_TTS_PROVIDER", "elevenlabs")
+    assert select_stt_provider("auto").name == "elevenlabs"
+    assert select_tts_provider("auto").name == "elevenlabs"
+    # An explicit per-request choice still wins over the env.
+    assert select_stt_provider("groq_whisper").name == "groq_whisper"
+
+
 def test_unknown_provider_fails_loudly(monkeypatch) -> None:
     """An explicit provider that does not exist must not silently become another
     engine — that turns a misconfiguration into a confusing success."""

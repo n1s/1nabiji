@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from guard.config import settings
 from guard.firewall import GuardFirewall
 from guard.models import (
+    CreateApproverRequest,
     UpdateMandateRequest,
     AP2Mandate,
     CreateMandateRequest,
@@ -138,6 +139,29 @@ async def get_mandate(mandate_id: str) -> AP2Mandate:
     if not m:
         raise HTTPException(status_code=404, detail=f"Mandate '{mandate_id}' not found")
     return m
+
+
+@app.post("/guard/approvers")
+async def enrol_approver(req: CreateApproverRequest) -> dict[str, Any]:
+    """Enrol a phone to approve: the family's fingerprint, by public key.
+
+    Only the public half arrives; the private half stays in the phone's Keystore
+    behind its biometric prompt, and every approval is a signature this guard
+    checks against it.
+    """
+    return firewall.enrol_approver(req)
+
+
+@app.get("/guard/approvers")
+async def list_approvers(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
+    return {"approvers": firewall.list_approvers(limit=limit)}
+
+
+@app.delete("/guard/approvers/{approver_id}")
+async def remove_approver(approver_id: str) -> dict[str, Any]:
+    if not firewall.remove_approver(approver_id):
+        raise HTTPException(status_code=404, detail=f"Approver '{approver_id}' not found")
+    return {"removed": approver_id}
 
 
 @app.post("/guard/voice-intent/sign", response_model=VoiceIntentProof)

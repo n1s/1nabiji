@@ -675,3 +675,87 @@ def test_one_family_one_budget(env):
     ).json()
     assert replaced["mandate_id"] != first["mandate_id"]
     assert replaced["daily_limit_gel"] == 500.0
+
+
+def test_the_daughters_phone_approves_above_the_limit_by_signature(env):
+    """A phone the family enrolled signs the request; the guard checks it.
+
+    No shared secret, no boolean: the private half lives in the phone's Keystore
+    behind its fingerprint, and only that phone can produce the signature this
+    guard accepts.
+    """
+    import base64
+    import time
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from guard import proof as approval_proof
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    public_der = key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    enrolled = env.guard_client.post(
+        "/guard/approvers",
+        json={
+            "approver_id": "phone:nika",
+            "public_key_b64": base64.b64encode(public_der).decode(),
+            "label": "Nika's Pixel",
+        },
+    )
+    assert enrolled.status_code == 200, enrolled.text
+    assert env.guard_client.get("/guard/approvers").json()["approvers"][0]["approver_id"] == "phone:nika"
+
+    mandate = env.guard_client.post("/guard/mandates", json={}).json()
+    cart = _create_cart(env.merchant_client, "carrefour-isani", ["carrefour_steak_1"])
+    voice = env.guard_client.post(
+        "/guard/voice-intent/sign",
+        json={"cart_id": cart["cart_id"], "cart_hash": cart["cart_hash"]},
+    ).json()
+
+    def fresh_hitl() -> tuple[str, float]:
+        resp = env.guard_client.post(
+            "/guard/authorize/payment",
+            json={
+                "mandate_id": mandate["mandate_id"],
+                "cart_id": cart["cart_id"],
+                "voice_intent": voice,
+            },
+        ).json()
+        assert resp["decision"] == "HITL_REQUIRED", resp
+        return resp["hitl_request_id"], float(resp["canonical_total_gel"])
+
+    def decide(hitl_id: str, assertion: dict) -> dict:
+        return env.guard_client.post(
+            f"/guard/hitl/{hitl_id}/decide",
+            json={"approve": True, "decided_by": "phone:nika", "device_assertion": assertion},
+        ).json()
+
+    def signed(hitl_id: str, amount: float, *, issued_at: int | None = None) -> dict:
+        issued = int(time.time()) if issued_at is None else issued_at
+        message = approval_proof.approval_message(hitl_id, amount, issued)
+        signature = key.sign(message, ec.ECDSA(hashes.SHA256()))
+        return {
+            "approver_id": "phone:nika",
+            "signature_b64": base64.b64encode(signature).decode(),
+            "issued_at": issued,
+        }
+
+    # A signature for a different request is refused, and so is a stale one.
+    hitl_a, amount_a = fresh_hitl()
+    other = fresh_hitl()[0]
+    assert decide(hitl_a, signed(other, amount_a))["decision"] == "BLOCKED"
+    hitl_b, amount_b = fresh_hitl()
+    assert decide(hitl_b, signed(hitl_b, amount_b, issued_at=int(time.time()) - 3600))["decision"] == "BLOCKED"
+    # An unknown phone is refused.
+    hitl_c, amount_c = fresh_hitl()
+    forged = signed(hitl_c, amount_c)
+    forged["approver_id"] = "phone:stranger"
+    assert decide(hitl_c, forged)["decision"] == "BLOCKED"
+
+    # The enrolled phone, for this request, is approved.
+    hitl_ok, amount_ok = fresh_hitl()
+    approved = decide(hitl_ok, signed(hitl_ok, amount_ok))
+    assert approved["decision"] == "APPROVED"
+    assert approved["payment_token"] is not None

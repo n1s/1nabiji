@@ -110,6 +110,13 @@ class GuardDatabase:
                 );
                 CREATE INDEX IF NOT EXISTS idx_refund_photo ON refund_claims(photo_sha256);
 
+                CREATE TABLE IF NOT EXISTS approvers (
+                    approver_id TEXT PRIMARY KEY,
+                    public_key_b64 TEXT NOT NULL,
+                    label TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS audit_log (
                     seq INTEGER PRIMARY KEY,
                     event_id TEXT NOT NULL UNIQUE,
@@ -382,6 +389,34 @@ class GuardDatabase:
                 )
                 conn.commit()
         return True, "ok"
+
+    def save_approver(self, approver_id: str, public_key_b64: str, label: str, created_at: str) -> None:
+        """Remember a phone that may approve, by the key only it holds."""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO approvers (approver_id, public_key_b64, label, created_at)"
+                " VALUES (?, ?, ?, ?)",
+                (approver_id, public_key_b64, label, created_at),
+            )
+
+    def get_approver(self, approver_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM approvers WHERE approver_id = ?", (approver_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_approvers(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM approvers ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_approver(self, approver_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM approvers WHERE approver_id = ?", (approver_id,))
+        return cur.rowcount > 0
 
     def save_hitl_request(
         self,

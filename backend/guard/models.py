@@ -193,15 +193,33 @@ class PaymentAuthorizeResponse(BaseModel):
     audit_hash: str
 
 
+class CreateApproverRequest(BaseModel):
+    """A phone the family enrolled to approve, by the public half of its key."""
+
+    approver_id: str = Field(min_length=3, max_length=120)
+    public_key_b64: str = Field(min_length=20)
+    label: str = ""
+
+
+class DeviceAssertion(BaseModel):
+    """One approval, signed on the phone, for one request and one amount."""
+
+    approver_id: str
+    signature_b64: str
+    issued_at: int
+
+
 class HITLDecisionRequest(BaseModel):
     approve: bool
     decided_by: str = "child_abroad_nika"
     note: str = ""
-    # A proof that a verification happened: `guard.proof.issue`, signed with
-    # APPROVAL_PROOF_SECRET and bound to this hitl_id and its amount. Above the
-    # mandate's auto-approve limit the guard refuses without one — a bare
-    # `true` from the caller is not a fingerprint, because a caller can type it.
+    # One of two things proves the fingerprint — and a bare `true` is neither:
+    #   * `approval_proof`: the server verified the assertion itself (Telegram
+    #     `initData`) and signed this request with APPROVAL_PROOF_SECRET;
+    #   * `device_assertion`: the family's phone signed this request with a key
+    #     whose public half was enrolled here, behind its own biometric prompt.
     approval_proof: str = ""
+    device_assertion: DeviceAssertion | None = None
 
 
 class VerifyPaymentTokenRequest(BaseModel):

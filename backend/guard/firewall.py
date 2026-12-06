@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -195,6 +196,66 @@ class GuardFirewall:
             },
         )
         return mandate
+
+    def enrol_approver(self, req: "CreateApproverRequest") -> dict[str, Any]:
+        """Remember a phone's public key. The private half never arrives."""
+        approval_proof.verify_device_signature  # imported with the module
+        created = _now_utc().isoformat()
+        self.db.save_approver(req.approver_id, req.public_key_b64, req.label, created)
+        self.db.append_audit(
+            actor="family",
+            action="approver_enrolled",
+            decision="SIGNED",
+            details={"approver_id": req.approver_id, "label": req.label},
+        )
+        return {
+            "approver_id": req.approver_id,
+            "public_key_b64": req.public_key_b64,
+            "label": req.label,
+            "created_at": created,
+        }
+
+    def list_approvers(self, limit: int = 50) -> list[dict[str, Any]]:
+        return self.db.list_approvers(limit=limit)
+
+    def remove_approver(self, approver_id: str) -> bool:
+        removed = self.db.delete_approver(approver_id)
+        if removed:
+            self.db.append_audit(
+                actor="family",
+                action="approver_removed",
+                decision="REVOKED",
+                details={"approver_id": approver_id},
+            )
+        return removed
+
+    def _verify_approval(
+        self, req: HITLDecisionRequest, hitl_id: str, amount_gel: float
+    ) -> tuple[bool, str | None]:
+        """Whether a real verification backs this approval, and why not if not.
+
+        Two ways, both checkable here: a proof this server signed after it
+        verified an assertion (Telegram), or a signature from a phone the family
+        enrolled. Nothing else counts — in particular, not the caller's word.
+        """
+        ok, why = approval_proof.verify(
+            req.approval_proof, hitl_id=hitl_id, amount_gel=amount_gel
+        )
+        if ok:
+            return True, None
+        assertion = req.device_assertion
+        if assertion is None:
+            return False, why or "approval_proof_missing"
+        approver = self.db.get_approver(assertion.approver_id)
+        if not approver:
+            return False, "approver_not_enrolled"
+        now = int(time.time())
+        if abs(now - int(assertion.issued_at)) > approval_proof.TTL_SEC:
+            return False, "approver_assertion_expired"
+        message = approval_proof.approval_message(hitl_id, amount_gel, assertion.issued_at)
+        return approval_proof.verify_device_signature(
+            approver["public_key_b64"], assertion.signature_b64, message
+        )
 
     def list_mandates(self, limit: int = 50) -> list[AP2Mandate]:
         return [AP2Mandate(**p) for p in self.db.list_mandates(limit=limit)]
@@ -667,9 +728,7 @@ class GuardFirewall:
         # whole "fingerprint for big purchases" story decorative.
         bio_ok, bio_why = (True, None)
         if canonical_total_gel > mandate.per_order_auto_limit_gel:
-            bio_ok, bio_why = approval_proof.verify(
-                req.approval_proof, hitl_id=hitl_id, amount_gel=canonical_total_gel
-            )
+            bio_ok, bio_why = self._verify_approval(req, hitl_id, canonical_total_gel)
         if not bio_ok:
             self.db.update_hitl_decision(
                 hitl_id, "BLOCKED_BIOMETRIC", req.decided_by, f"Biometric required: {bio_why}", None

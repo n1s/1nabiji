@@ -91,3 +91,51 @@ def verify(
     if int(time.time() if now is None else now) - issued_at > TTL_SEC:
         return False, "approval_proof_expired"
     return True, None
+
+
+# --------------------------------------------------------------------------- #
+# The daughter's phone, by itself
+# --------------------------------------------------------------------------- #
+# `APPROVAL_PROOF_SECRET` covers what the server verified on its own (Telegram's
+# `initData`). A phone that holds its own key does not need to trust the server's
+# account of anything: it signs the request, and the guard checks the signature
+# against the public key enrolled for that phone. The private half lives in the
+# Android Keystore behind the fingerprint and never leaves the device.
+
+def approval_message(hitl_id: str, amount_gel: float, issued_at: int) -> bytes:
+    """What the phone signs: one request, one amount, one moment."""
+    return f"approval:{hitl_id}:{round(float(amount_gel), 2):.2f}:{int(issued_at)}".encode()
+
+
+def verify_device_signature(
+    public_key_b64: str, signature_b64: str, message: bytes
+) -> tuple[bool, str | None]:
+    """ECDSA P-256 / SHA-256, the curve Android's Keystore signs with."""
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec, utils
+
+        key = serialization.load_der_public_key(base64.b64decode(public_key_b64))
+        if not isinstance(key, ec.EllipticCurvePublicKey):
+            return False, "approver_key_not_ec"
+        signature = base64.b64decode(signature_b64)
+        # Keystore emits DER; accept DER and fall back to raw r||s, because a
+        # key that came from elsewhere may do either.
+        try:
+            key.verify(signature, message, ec.ECDSA(hashes.SHA256()))
+            return True, None
+        except InvalidSignature:
+            if len(signature) != 64:
+                return False, "approver_signature_invalid"
+            r = int.from_bytes(signature[:32], "big")
+            s_int = int.from_bytes(signature[32:], "big")
+            try:
+                key.verify(
+                    utils.encode_dss_signature(r, s_int), message, ec.ECDSA(hashes.SHA256())
+                )
+                return True, None
+            except InvalidSignature:
+                return False, "approver_signature_invalid"
+    except Exception as exc:  # noqa: BLE001 - a broken key is a refusal, not a crash
+        return False, f"approver_key_unreadable:{exc}"

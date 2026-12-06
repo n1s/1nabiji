@@ -33,8 +33,8 @@ def test_firewall_verifies_the_proof_above_the_auto_limit() -> None:
     from guard.firewall import GuardFirewall
 
     src = inspect.getsource(GuardFirewall.decide_hitl)
-    assert "approval_proof.verify(" in src, (
-        "decide_hitl must verify a proof it can check itself"
+    assert "_verify_approval(" in src, (
+        "decide_hitl must check a proof it can verify itself"
     )
     assert "req.biometric_verified" not in src, (
         "the caller's word must not decide a biometric gate"
@@ -43,9 +43,15 @@ def test_firewall_verifies_the_proof_above_the_auto_limit() -> None:
     assert "per_order_auto_limit_gel" in src, (
         "the threshold must come from the mandate, not a constant"
     )
-    assert src.index("approval_proof.verify(") < src.index("_issue_payment_token"), (
+    assert src.index("_verify_approval(") < src.index("_issue_payment_token"), (
         "the biometric check must precede token issuance"
     )
+    # The two proofs it accepts: the server's own HMAC proof, and a signature
+    # from a phone the family enrolled.
+    gate = inspect.getsource(GuardFirewall._verify_approval)
+    assert "approval_proof.verify(" in gate
+    assert "approver_not_enrolled" in gate
+    assert "verify_device_signature(" in gate
 
 
 def test_orchestrator_forwards_the_proof() -> None:

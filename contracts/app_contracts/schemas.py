@@ -13,6 +13,8 @@ Rules (from PRD.md §2, normative):
 
 from __future__ import annotations
 
+from typing import Any
+
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -154,8 +156,11 @@ class ApprovalRequest(BaseModel):
     approve: bool
     # `guard.proof.issue(...)` — a short-lived, HMAC-signed statement that a
     # verification happened, bound to this request and amount. Above the
-    # auto-approve limit the guard refuses an approval without one.
+    # auto-approve limit the guard refuses an approval without one. A phone the
+    # family enrolled sends `device_assertion` instead: {approver_id,
+    # signature_b64, issued_at}, checked against its public key.
     approval_proof: str = ""
+    device_assertion: dict[str, Any] | None = None
 
 
 class ApprovalResult(BaseModel):

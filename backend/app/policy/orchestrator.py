@@ -69,6 +69,9 @@ class PolicyHITLApproveRequest(BaseModel):
     # Issued by whoever verified the assertion (`guard.proof.issue`); the guard
     # checks it against this request and its amount before a payment token exists.
     approval_proof: str = ""
+    # A phone the family enrolled signs the request; the guard checks it against
+    # that phone's public key. Same meaning as `approval_proof`, other proof.
+    device_assertion: dict[str, Any] | None = None
     idempotency_key: str | None = None
     checkout_mode: Literal["recurring", "hosted_url"] = "recurring"
     sync_merchant_checkout: bool = True
@@ -226,7 +229,7 @@ class PolicyOrchestrator:
         self, hitl_id: str, req: PolicyHITLApproveRequest
     ) -> dict[str, Any]:
         note = req.note or ""
-        if req.approval_proof and "biometric" not in note.lower():
+        if (req.approval_proof or req.device_assertion) and "biometric" not in note.lower():
             note = (f"{note} [Biometry Verified]").strip()
 
         async with self._guard_client() as g_client:
@@ -239,6 +242,7 @@ class PolicyOrchestrator:
                     # Guard refuses above-auto-limit approvals without a proof
                     # it can verify itself.
                     "approval_proof": req.approval_proof,
+                    "device_assertion": req.device_assertion,
                 },
             )
             if g_resp.status_code == 404:
@@ -273,7 +277,7 @@ class PolicyOrchestrator:
         return {
             "decision": "APPROVED",
             "reason": guard_data.get("reason"),
-            "biometric_verified": bool(req.approval_proof),
+            "biometric_verified": bool(req.approval_proof or req.device_assertion),
             "guard_response": guard_data,
             "payment": pay_data,
         }
