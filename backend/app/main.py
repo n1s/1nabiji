@@ -9,8 +9,10 @@ from typing import Any
 from dotenv import load_dotenv
 
 _MAIN_HERE = Path(__file__).resolve()
+# Repo root = first ancestor with .env (operator checkout) or .git (fresh
+# clone, CI). Fallback: parents[3] (= backend/app/main.py → repo root).
 _PROJECT_ROOT = next(
-    (p for p in _MAIN_HERE.parents if (p / ".env").exists()),
+    (p for p in _MAIN_HERE.parents if (p / ".env").exists() or (p / ".git").exists()),
     _MAIN_HERE.parents[3] if len(_MAIN_HERE.parents) > 3 else _MAIN_HERE.parents[-1],
 )
 load_dotenv(_PROJECT_ROOT / ".env", override=False)
@@ -42,6 +44,93 @@ from solana_rail import router as solana_router
 # Re-import verification helpers after app routers
 from guard.merchant_client import MerchantVerificationClient
 from payment.guard_client import GuardAndMerchantClient
+
+
+class _BuildInfo:
+    """Runtime identity: deployed commit, or best-effort git state in dev.
+
+    Production deploys are content-only (`git archive` drops `.git`), so
+    ``scripts/deploy.sh`` writes ``backend/_build_info.py`` before rsync.
+    Locally (and in tests) that module is absent: fall back to reading git
+    from the repo root, then to fixed sentinels. Never guess a version.
+    """
+
+    def __init__(self) -> None:
+        self.version = "unknown"
+        self.commit = "unknown"
+        self.commit_short = "unknown"
+        self.commit_time = ""
+        self.source = "unknown"
+        self.dirty: bool | None = None
+        self.base_url = (
+            os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+            or "http://127.0.0.1:8000"
+        )
+
+        try:
+            from _build_info import (
+                BUILD_VERSION,
+                COMMIT,
+                COMMIT_SHORT,
+                COMMIT_TIME,
+                DIRTY,
+                SOURCE,
+            )
+
+            try:
+                from _build_info import PUBLIC_BASE_URL
+
+                self.base_url = PUBLIC_BASE_URL.rstrip("/") or self.base_url
+            except ImportError:
+                pass
+            self.version = BUILD_VERSION
+            self.commit = COMMIT
+            self.commit_short = COMMIT_SHORT
+            self.commit_time = COMMIT_TIME
+            self.source = SOURCE
+            self.dirty = bool(DIRTY)
+            return
+        except ImportError:
+            pass
+
+        git_dir = _PROJECT_ROOT / ".git"
+        if not git_dir.exists():
+            return
+        try:
+            import subprocess
+
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(_PROJECT_ROOT), *args],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=2,
+                ).stdout.strip()
+
+            self.commit = git("rev-parse", "HEAD")
+            self.commit_short = self.commit[:7]
+            self.version = self.commit_short
+            self.commit_time = git("show", "-s", "--format=%cI", "HEAD")
+            self.dirty = bool(git("status", "--porcelain"))
+            self.source = "git-worktree"
+        except (OSError, subprocess.SubprocessError, ValueError):
+            # No git CLI available (Windows) or not a checkout: stay "unknown".
+            pass
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "version": self.version,
+            "commit": self.commit,
+            "commit_short": self.commit_short,
+            "commit_time": self.commit_time,
+            "source": self.source,
+            "dirty": self.dirty,
+            "base_url": self.base_url,
+        }
+
+
+BUILD_INFO = _BuildInfo()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -82,7 +171,7 @@ def create_monolith_app() -> FastAPI:
             "Vision Agent, Voice Gateway (Whisper + ElevenLabs eleven_v4), Telegram Biometry "
             "HITL channel, and /chat + /approve UIs."
         ),
-        version="1.1.0",
+        version=BUILD_INFO.version,
         lifespan=_monolith_lifespan,
     )
     # Public-deployment guard: optional basic auth + per-IP rate limit.
@@ -198,6 +287,7 @@ def create_monolith_app() -> FastAPI:
     async def monolith_health() -> dict[str, Any]:
         return {
             "ok": True,
+            **BUILD_INFO.as_dict(),
             "mode": "modular_monolith",
             "modules": [
                 "store",
@@ -228,6 +318,7 @@ def create_monolith_app() -> FastAPI:
             a{color:#38bdf8;text-decoration:none;font-weight:600} .card{background:#131b31;border:1px solid #2a375c;border-radius:12px;padding:18px;margin:12px 0}</style>
             </head><body>
             <h1>🛡️ 1nabiji — Unified Modular Monolith</h1>
+            <div class="card">Build: <b>" + BUILD_INFO.version + "</b> (" + BUILD_INFO.source + ") · " + BUILD_INFO.base_url + " · <a href="/health">/health</a></div>
             <div class="card"><a href="/">🛒 / — New client GUI (parent chat + /family dashboard)</a></div>
             <div class="card"><a href="/chat">🛒 /chat — Legacy rich chat (vision refund, STT controls)</a></div>
             <div class="card"><a href="/approve">👨‍👩‍👧 /approve — Family AP2 Mandates, HITL Approval &amp; Audit Log</a></div>

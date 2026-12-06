@@ -348,6 +348,13 @@ def test_monolith_ui_routes_health_and_one_line_model_switch(monolith_client: Te
         r = monolith_client.get(path)
         assert r.status_code == 200, f"{path} returned {r.status_code}"
 
+    h = monolith_client.get("/health").json()
+    assert h["version"] != ""
+    assert h["version"] != "unknown"
+    assert len(h["commit"]) == 40
+    assert h["commit"].startswith(h["commit_short"])
+    assert h["base_url"].startswith(("http://", "https://"))
+
     ah = monolith_client.get("/agent/health").json()
     assert ah["langgraph_enabled"] is True
     assert "POST /mcp" in ah["mcp_transport"]

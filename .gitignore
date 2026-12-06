@@ -16,6 +16,8 @@ service-account*.json
 !.agents/hooks.json
 
 # Python / uv
+# Generated on the deploy host by scripts/deploy.sh; runtime version metadata.
+backend/_build_info.py
 __pycache__/
 *.py[cod]
 *$py.class

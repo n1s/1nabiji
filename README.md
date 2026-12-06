@@ -268,6 +268,37 @@ Still open:
 
 See the GAIA 2026 submission.
 
-## 15. License
+## 15. Client apps
+
+Two Android clients talk to this backend over its documented routes, with
+`family:<password>` as HTTP Basic. Both are Native Shell (TSX) apps; all rules
+and payments stay here, so a client only renders what the guard answered and
+posts what the family decided.
+
+| app | who uses it | repo | releases |
+|---|---|---|---|
+| `1nabiji-nsh` | the principal (the daughter): limits, categories, shops, approvals with the system biometric prompt, cards, wallet | `~/git/1nabiji-nsh` | [folder](https://drive.google.com/drive/folders/1fiMA_rcPcn93HxZD828nDt2lQBZLaxqG) |
+| `1nabiji-babu` | the parent (granny): Georgian voice chat with the agent | `~/git/1nabiji-babu` | [folder](https://drive.google.com/drive/folders/1BKxQT3HCVTEtZnCusIRyg3i096OM5I5S) |
+
+Routes a client reads: `GET /guard/mandates?limit=1` (newest first — the
+client's way back to the active mandate without a cached id), `GET /guard/hitl`,
+`GET /guard/mandates/{id}`, `GET /payment/cards`, `GET /payment/history`,
+`GET /wolt/venues`, `GET /api/policy/audit`, `GET /solana/wallet/status`,
+`GET /solana/delegate/check`. Writes: `POST /guard/mandates`,
+`POST /guard/hitl/{id}/decide` (with `biometric_verified`, which is the device's
+answer, not a server proof), `DELETE /payment/cards/{rec_id}`.
+
+Three things the clients hit that this backend should settle:
+
+- `GET /wolt/venues` returns venues for 2 merchants while a mandate may allow 5,
+  so the shop screen can only show what the endpoint knows.
+- `hitl_decision` audit rows carry the HITL id as their subject on approve but
+  the cart id on deny.
+- One family can hold several mandates at once (`POST /guard/mandates` creates a new one on
+  every edit, and `/policy/evaluate-and-execute` creates its own), and
+  "newest first" means most recently *updated*. An `active` flag on the mandate
+  would remove the guesswork.
+
+## 16. License
 
 Not decided — see the repository owner.
