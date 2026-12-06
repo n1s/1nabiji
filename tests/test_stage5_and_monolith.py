@@ -710,3 +710,26 @@ def test_the_family_ceiling_binds_the_next_conversation(monolith_client: TestCli
     ).json()
     assert blocked["policy_decision"] == "BLOCKED"
     assert "daily_limit_exceeded" in (blocked["reason"] or ""), blocked["reason"]
+
+
+def test_an_order_remembers_what_was_in_it(monolith_client: TestClient):
+    """History without the products is a list of amounts. The payment row never
+    knew a product name, so the order list joins it to the cart behind it."""
+    first = monolith_client.post(
+        "/agent/chat", json={"session_id": "s_products", "message": "მინდა პური და რძე"}
+    ).json()
+    assert first["basket"] is not None
+    paid = monolith_client.post(
+        "/agent/chat",
+        json={"session_id": "s_products", "message": "დიახ", "confirm_intent": True},
+    ).json()
+    assert paid["payment_status"] == "Succeeded", paid
+
+    listed = monolith_client.get("/api/orders").json()["orders"]
+    assert listed
+    # The payment row and the merchant each name the purchase, so the pay id is
+    # the one handle they agree on.
+    order = next(o for o in listed if o["pay_id"] == paid["pay_id"])
+    names = {line["name_ka"] for line in order["items"]} | {line["name_en"] for line in order["items"]}
+    assert any("პური" in n or "Bread" in n or "bread" in n.lower() for n in names), names
+    assert all(line["quantity"] >= 1 for line in order["items"])

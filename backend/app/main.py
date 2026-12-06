@@ -225,6 +225,9 @@ def create_monolith_app() -> FastAPI:
     )
     monolith.include_router(policy_router)
     monolith.include_router(agent_main.router)
+    from app.orders import router as orders_router
+
+    monolith.include_router(orders_router)
 
     # Unified `app/*` contract facades & channels
     monolith.include_router(store_contract_router)
