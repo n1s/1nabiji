@@ -1,0 +1,7 @@
+there DEEPSEEK_API_KEY was added to .env var and to githubactions can you try this and its endpoint if it makes faster than groq?
+
+---
+
+commit if not yet
+ keep groq
+ Parallelise quarantine (my pick — it's the actual bottleneck). and print benchmark
